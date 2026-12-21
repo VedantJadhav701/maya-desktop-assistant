@@ -246,7 +246,11 @@ class Brain:
         self.recorder = None  # taking meeting notes
         self.offered = (0.0, [])  # action items Maya offered to add to your tasks
         self.to_click = None  # (when, window, x, y, name): a click Maya asked you to confirm
-        self.agent_hold = None  # agent mode waiting for your OK: (when, goal, history, step, element name)
+        self.agent_hold = None
+        self.last_reminder = None
+        self.yt_last = None  # (when, query): "play the second video"
+        self.wa_ask = None  # (when, {"name", "text"}): a WhatsApp message waiting for who or what
+        self.wa_draft = None  # (when, chat name, text): written in WhatsApp, waiting for your OK to send  # (made at, due): "and also at 2 I have another one" uses the same day  # agent mode waiting for your OK: (when, goal, history, step, element name)
         self.offer = None  # (when, plan): a reminder Maya suggested on her own
         self.seen_hits, self.seen_at = [], 0.0  # what "open it" means after "what was that article…"
         self.glance_key, self.glance_since, self.glanced = None, 0.0, {}  # watch mode: the window in front
@@ -586,6 +590,24 @@ class Brain:
         if self.seen_hits and time.time() - self.seen_at < 300 and not busy and (m := re.fullmatch(
                 r"(?:open|show|bring up|go to) (?:it|that|that one|this one|the (\w+)(?: one)?)(?: please)?", t)):
             return await self.open_seen(m[1] or "first")
+        if self.wa_draft and time.time() - self.wa_draft[0] < 180 and not busy:
+            when, name, draft = self.wa_draft
+            if re.match(r"(?:yes|yeah|yep|sure|ok(?:ay)?|send(?: it)?|go ahead|do it|please)\b", t) and \
+                    not re.search(r"\b(?:no|don't|do not|not|wait|stop)\b", t):
+                self.wa_draft = None
+                return await self.wa_send_now(name, draft)
+            if re.match(r"(?:no|nope|don't|do not|cancel|stop|wait|never ?mind|leave it|delete it)\b", t):
+                self.wa_draft = None
+                return await self.wa_discard(name)
+        if self.wa_ask and time.time() - self.wa_ask[0] < 90 and not busy and \
+                not re.match(r"(?:no|cancel|stop|never ?mind|leave it)\b", t):
+            plan, self.wa_ask = dict(self.wa_ask[1]), None
+            if not plan["name"]:
+                plan["name"] = tasks.spoken_name(text)
+            else:
+                plan["text"] = re.sub(r"^(?:say|tell (?:him|her|them)|write|that)\s+(?:that\s+)?", "", text.strip(),
+                                      flags=re.I).rstrip(".")
+            return await self.wa_send(plan)
         if self.agent_hold and time.time() - self.agent_hold[0] < 90 and not busy:
             held, self.agent_hold = self.agent_hold, None
             if re.match(r"(?:yes|yeah|yep|sure|ok(?:ay)?|go ahead|do it|send it|please|continue|carry on)\b", t) and \
@@ -605,7 +627,7 @@ class Brain:
                 r"(?:yes|yeah|yep|sure|ok(?:ay)?|please|go ahead|do it|add (?:them|those|these|it|all)|put them)\b", t) \
                 and not re.search(r"\b(?:no|don't|do not|not)\b", t):
             return await self.add_offered()
-        if not busy and (parts := tasks.steps(text)):
+        if not busy and tasks.understand(text)["do"] not in self.WHOLE and (parts := tasks.steps(text)):
             return await self.run_steps(parts)
         return await self.handle_one(text)
 
@@ -653,7 +675,9 @@ class Brain:
                     return await self.files({"label": mine + intent["name"], "open": True}, found)
                 return await self.speak(f"I couldn't find {intent['name']} on this computer.")
         elif intent["do"] == "remind":
-            plan = tasks.plan_reminder(text, now)
+            recent = self.last_reminder if self.last_reminder and time.time() - self.last_reminder[0] < 180 else None
+            plan = tasks.plan_reminder(text, now, recent[1] if recent and re.match(r"(?:and |so )?also\b|and\b",
+                                                                                  t) else None)
             if plan["due"] is None:
                 self.pending = plan
                 return await self.speak("When should I remind you?")
@@ -720,7 +744,7 @@ class Brain:
             return await getattr(self, intent["do"])(intent)
         elif intent["do"] in ("save_later", "saved_list", "saved_open", "saved_remove", "watch", "whatsapp",
                               "whatsapp_chat", "recall_seen", "recall_at", "about_me", "agent", "youtube",
-                              "voice_log"):
+                              "voice_log", "wa_send"):
             return await getattr(self, {"whatsapp": "whatsapp_check", "watch": "watch_mode"}.get(intent["do"], intent["do"]))(intent)
         elif intent["do"] == "activity":
             said, shown = self.activity_mod.report(self.activity, intent["day"], intent["what"], intent["week"])
@@ -827,8 +851,15 @@ class Brain:
     async def confirm(self, plan: dict):
         tasks, now = self.tasks, datetime.now()
         r = self.reminders.add(plan, now)
+        self.last_reminder = (time.time(), plan["due"])
         when, shown = tasks.say_when(plan["due"], now), tasks.show_when(plan["due"], now)
         what = tasks.describe(r)
+        if plan.get("also_task") and r["task"]:  # "...and put it in my tasks"
+            self.todo.add([r["task"][:1].upper() + r["task"][1:] + f" ({shown})"], now)
+            self.post("todo", len(self.todo.open_items()))
+            await self.speak(f"Okay, I'll remind you {what} {when}, and I've added it to your tasks.",
+                             show=f"I'll remind you {what}, {shown}.\nAdded to your tasks.")
+            return
         self.post("reminders", len(self.reminders.upcoming()))
         self.post("mood", "happy")
         if what:
@@ -1149,6 +1180,9 @@ class Brain:
                 return self.post("reply", "Deleted the last part.", True)
             return
         words = re.sub(r"\b(?:uh|um|uhm|erm)\b[,.]?\s*", "", text.strip(), flags=re.I).strip()  # spoken fillers
+        # "okay, type like I want to..." -> "I want to...": the instruction isn't part of the text
+        words = re.sub(r"^(?:(?:okay|ok|so|now|and)[,.]?\s+)*(?:(?:please\s+)?(?:type|write)(?:\s+(?:this|that|like|out|down|"
+                       r"it))*[,:.]?\s+)", "", words, flags=re.I)
         if not words:
             return
         words = re.sub(r"[\s,.]*\bnew paragraph\b[\s,.]*", "\n\n", words, flags=re.I)
@@ -1406,6 +1440,9 @@ class Brain:
     ROUTABLE = {"weather", "web_answer", "open", "switch", "keys", "media", "window", "web", "find", "type", "type_mode", "screen", "volume", "look",
                 "remind", "todo_list", "list", "file", "remember", "recall", "click"}
     RISKY_KEYS = (["ctrl", "w"], ["win", "l"], ["alt", "f4"])
+    # Requests that read like two steps but are one: "open YouTube and play X", "check WhatsApp and any calls"
+    WHOLE = {"youtube", "whatsapp", "whatsapp_chat", "remind", "agent", "voice_log", "recall_seen", "web_answer",
+             "weather", "todo_add", "notes_start"}
 
     def may_be_command(self, t: str) -> bool:
         """Questions and small talk go straight to chat; anything else with a command word in it might be a
@@ -1468,9 +1505,22 @@ class Brain:
         return False
 
     async def youtube(self, intent: dict):
-        """Find the top YouTube video for what you asked, and open it playing."""
-        from urllib.parse import quote_plus
-        query = intent["query"] or "popular songs"
+        """Find the top YouTube video for what you asked, and open it playing. "Play the second video" picks from
+        the last search, or from the YouTube results page in front of you."""
+        import aiohttp
+        from urllib.parse import parse_qs, quote_plus, urlparse
+        pick = intent.get("pick", 0)
+        if pick:
+            query = self.yt_last[1] if self.yt_last and time.time() - self.yt_last[0] < 1800 else ""
+            hwnd = self.aim()
+            if hwnd and "youtube" in self.computer.title(hwnd).lower():  # the results page you're looking at
+                url = await self.on_ui(self.watch.browser_url, hwnd) or ""
+                query = (parse_qs(urlparse(url if "://" in url else "https://" + url).query).get("search_query")
+                         or [query])[0]
+            if not query:
+                return await self.speak("Which video? Tell me what to play, like play lofi music on YouTube.")
+        else:
+            query = intent["query"] or "popular songs"
         self.post("reply", f"Finding {query} on YouTube\u2026", True)
         search = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
         url = search
@@ -1479,9 +1529,11 @@ class Brain:
                                               "Accept-Encoding": "gzip, deflate"},
                                      timeout=aiohttp.ClientTimeout(total=8)) as res:
                 page = await res.text()
-            if m := re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})"', page) or \
-                    re.search(r'"videoId":"([\w-]{11})"', page):
-                url = f"https://www.youtube.com/watch?v={m[1]}"
+            ids = list(dict.fromkeys(re.findall(r'"videoRenderer":\{"videoId":"([\w-]{11})"', page))) or \
+                list(dict.fromkeys(re.findall(r'"videoId":"([\w-]{11})"', page)))
+            if len(ids) >= max(pick, 1):
+                url = f"https://www.youtube.com/watch?v={ids[max(pick, 1) - 1]}"
+            self.yt_last = (time.time(), query)
         except Exception as exc:
             print(f"YouTube search: {exc!r}", flush=True)
         await self.loop.run_in_executor(None, self.computer.open_url, url)
@@ -1489,6 +1541,8 @@ class Brain:
         self.post("mood", "happy")
         if url == search:
             return await self.speak(f"I've opened YouTube's results for {query}.")
+        if pick:
+            return await self.speak(f"Playing the {num2words(pick, to='ordinal')} video.")
         return await self.speak(f"Playing {query} on YouTube." if intent["query"] else "Playing some popular songs "
                                 "on YouTube.")
 
@@ -2333,6 +2387,14 @@ class Brain:
             said.append("You're all caught up. Nobody is waiting for a reply from you.")
         if groups:
             said.append(f"And there are {groups} unread messages in your groups.")
+        # So a follow-up like "which of these are important?" knows what "these" are
+        everything = [f"{c['name']}{' (group)' if c['group'] else ''}, {c['stamp']}: "
+                      f"{(c['sender'] + ': ') if c['sender'] and c['group'] else ''}{c['preview'][:120]}"
+                      for c in chats[:15] if not c["self"]]
+        self.history = self.history[-6:] + [
+            {"role": "user", "content": "Check my WhatsApp."},
+            {"role": "assistant", "content": " ".join(said) + "\nRecent chats (newest first):\n" + "\n".join(everything)}]
+        self.talked = time.time()
         await self.speak(said, show="\n".join(shown) or said[0])
 
     async def whatsapp_chat(self, intent: dict):
@@ -2365,8 +2427,77 @@ class Brain:
                       "read out phone numbers."},
                      {"role": "user", "content": f"{lines[-2600:]}\n\nQuestion: {ask}"}]
         said = await self.think_aloud(messages_, 140)
+        self.history = self.history[-6:] + [
+            {"role": "user", "content": f"Check {name} on WhatsApp. {intent['ask']}".strip()},
+            {"role": "assistant", "content": f"{said}\nLatest messages there:\n{lines[-1200:]}"}]
+        self.talked = time.time()
         self.post("reply", f"{name} \u00b7 WhatsApp\n\n{said or ''}".strip(), True)
         return said
+
+    async def wa_send(self, intent: dict):
+        """Write a WhatsApp message in the right chat, then ask before sending it."""
+        c, run = self.computer, self.loop.run_in_executor
+        name, text = intent.get("name", ""), intent.get("text", "")
+        if not self.whatsapp.window():
+            return await self.speak("WhatsApp isn't open, so I can't message anyone. Open WhatsApp and ask me again.")
+        if not name:
+            self.wa_ask = (time.time(), {"name": "", "text": text})
+            return await self.speak("Who should I message?")
+        if not text:
+            self.wa_ask = (time.time(), {"name": name, "text": ""})
+            return await self.speak(f"What should I say to {name}?")
+        self.post("reply", f"Opening {name} on WhatsApp\u2026", True)
+        try:
+            got = await asyncio.wait_for(self.on_ui(self.whatsapp.open_named, name), 25)
+        except Exception as exc:
+            print(f"WhatsApp send: {exc!r}", flush=True)
+            got = None
+        if got is None:
+            return await self.speak("I couldn't reach WhatsApp just now. Try again in a moment.")
+        chat, _ = got
+        if chat is None:
+            return await self.speak(f"I couldn't find {name} in your recent WhatsApp chats. Open their chat once, "
+                                    "and ask me again.")
+        hwnd = self.whatsapp.window()
+        await run(None, c.bring, hwnd)  # typing needs WhatsApp in front
+        await asyncio.sleep(0.3)
+        if not await self.on_ui(self.whatsapp.focus_box):
+            return await self.speak(f"I opened {chat['name']}, but I couldn't find the message box.")
+        await asyncio.sleep(0.2)
+        await run(None, c.type_text, text)
+        self.wa_draft = (time.time(), chat["name"], text)
+        print(f"WhatsApp draft for a chat ({len(text)} characters)", flush=True)
+        return await self.speak(f"I've written to {chat['name']}: {text}. Should I send it?",
+                                show=f"To {chat['name']}:\n{text}\n\nSay \u201cyes\u201d to send or \u201cno\u201d to delete it.")
+
+    async def wa_send_now(self, name: str, text: str):
+        c, run = self.computer, self.loop.run_in_executor
+        hwnd = self.whatsapp.window()
+        if not hwnd:
+            return await self.speak("WhatsApp closed, so I couldn't send it.")
+        await run(None, c.bring, hwnd)
+        await asyncio.sleep(0.3)
+        await self.on_ui(self.whatsapp.focus_box)
+        await asyncio.sleep(0.15)
+        await run(None, c.press, ["enter"])
+        await asyncio.sleep(1.2)
+        last = await self.on_ui(self.whatsapp.last_sent)
+        words = re.findall(r"\w+", text.lower())[:4]
+        if last and all(w in last.lower() for w in words):
+            self.post("mood", "happy")
+            return await self.done(f"Sent to {name}")
+        return await self.speak(f"I pressed send, but I can't see it in the chat yet. Please check {name} on WhatsApp.")
+
+    async def wa_discard(self, name: str):
+        c, run = self.computer, self.loop.run_in_executor
+        hwnd = self.whatsapp.window()
+        if hwnd:
+            await run(None, c.bring, hwnd)
+            await asyncio.sleep(0.3)
+            if await self.on_ui(self.whatsapp.focus_box):
+                await run(None, c.press, ["ctrl", "a"])
+                await run(None, c.press, ["backspace"])
+        return await self.speak("Okay, I didn't send it, and I cleared the message box.")
 
     # What you saw ---------------------------------------------------------------------------------
 

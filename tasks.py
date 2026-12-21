@@ -64,6 +64,10 @@ def understand(text: str) -> dict:
                 re.search(r"\b(what|which|list|show|any|how many|do i have|left)\b", t):
             return {"do": "list"}
         return {"do": "remind", "text": t}
+    if re.search(r"\b(?:i|we) (?:can |will |'ll |am going to |'ve got |have got )?(?:have|got) (?:an?|another|one|1|my) "
+                 r"(?:interview|meeting|call|class|exam|test|appointment|flight|train|bus|session|presentation|demo|"
+                 r"lecture|match|party|event)\b", t) and when(digits(t), datetime.now())[0]:
+        return {"do": "remind", "text": t}
     if w := words_request(t, text):
         return w
     if m := meeting_request(t):
@@ -265,7 +269,7 @@ def when(t: str, now: datetime):
         return None, []
 
     base = now.date()
-    if day == "tomorrow":
+    if day == "tomorrow" and now.hour >= 4:  # after midnight, before sleep, "tomorrow" is the coming day
         base += timedelta(days=1)
     elif day in WEEKDAYS:
         base += timedelta(days=(WEEKDAYS.index(day) - now.weekday() - 1) % 7 + 1)
@@ -342,10 +346,33 @@ def yours(text: str) -> str:
     return re.sub(r"\b(?:me|my|mine|myself|i|i'm|i've|i'll)\b", lambda m: YOURS[m[0]], text)
 
 
-def plan_reminder(text: str, now: datetime) -> dict:
-    """{"due", "task", "link"}: what to remind you of and when. due is None when no time was given."""
-    t = digits(clean(text))
+TO_TASKS = re.compile(r"\b(?:put|add|save|keep|write)(?: it| that| this| them)? (?:in|into|to|on|in to) (?:my |the )?"
+                      r"(?:tasks?|task list|to-?dos?|to-?do list|list)\b")
+REMIND_THAT = re.compile(r"(?:,? ?\b(?:and|so|also|then|please)\b)*,? ?(?:remind me(?: of| about)? (?:that|this|it|of it|"
+                         r"about it)\b|" + TO_TASKS.pattern + r")")
+CORRECTION = re.compile(r"\b(?:at )?\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?,? (?:no|sorry|i mean|actually|not|no no)"
+                        r"(?:,? (?:like|sorry|i mean|actually))?,? (?=(?:at |like )?\d)")
+
+
+def tidy_request(t: str) -> tuple:
+    """A spoken reminder as people say it: "tomorrow I have an interview at 10:30, remind me that and put it in
+    tasks" -> ("tomorrow i have an interview at 10:30", True: also a task). Self-corrections keep the last time:
+    "at 2, no like 1:30" -> "at 1:30"."""
+    also_task = bool(TO_TASKS.search(t))
+    if REMIND_THAT.search(t) and not re.match(r"\s*(?:please )?remind me (?:of |about )?(?:that|this|it)\b\s*$", t):
+        t = REMIND_THAT.sub(" ", t)
+    t = CORRECTION.sub("", t)
+    t = re.sub(r"\blike (?=\d)", "", t)
+    return re.sub(r"\s+", " ", t).strip(" ,."), also_task
+
+
+def plan_reminder(text: str, now: datetime, same_day_as: datetime = None) -> dict:
+    """{"due", "task", "link"}: what to remind you of and when. due is None when no time was given.
+    same_day_as: for "and also at 1:30 I have another one" right after a reminder for tomorrow."""
+    t, also_task = tidy_request(digits(clean(text)))
     due, spans = when(t, now)
+    if due and same_day_as and not DAY.search(t):
+        due = datetime.combine(same_day_as.date(), due.time())
     keep = [True] * len(t)
     for a, b in spans:  # the parts can overlap: "tomorrow" and "tomorrow morning"
         keep[a:b] = [False] * (b - a)
@@ -359,10 +386,15 @@ def plan_reminder(text: str, now: datetime) -> dict:
     link = ""
     if m := re.match(r"(to|that|about|of|for|so that|so)\s+", t):
         link, t = {"of": "about", "for": "about", "so that": "that", "so": "that"}.get(m[1], m[1]), t[m.end():]
+    t = re.sub(r"^(?:(?:so|and|also|okay|ok|well|like|then|um|uh)\b,? ?)+", "", t)
+    # "I (can/will) have an interview with X" -> about your interview with X
+    if m := re.match(r"(?:i|we) (?:can |will |'ll |am going to |have got |got |'ve got )?(?:have|has|got) "
+                     r"(?:1|one|an?|another|my|the|our) (.+)", t):
+        t, link = "your " + m[1], "about"
     t = yours(t.strip(" ,.!?"))
     if t and not link:
         link = "about" if re.match(r"(the|your|a|an|our|this|that)\b", t) else "to"
-    return {"due": due, "task": t, "link": link, "timer": timer and not t}
+    return {"due": due, "task": t, "link": link, "timer": timer and not t, "also_task": also_task}
 
 
 def describe(r: dict) -> str:
@@ -792,6 +824,8 @@ THIS = r"(?:this|that|it|the screen|my screen|this page|the page|this window|thi
        r"(?:my|the) screen|what i copied|what i've copied|my clipboard|the clipboard|the copied text)"
 CLIP = re.compile(r"\b(?:what i copied|what i've copied|what i just copied|my clipboard|the clipboard|copied text)\b")
 SHORTCUTS = [  # (what you say, keys, what the panel shows)
+    (r"(?:now )?(?:minimi[sz]e|hide) (?:all|every|everything|all the|all my)(?: the)?(?: (?:screens?|windows?|apps?|tabs?))?"
+     r"|show (?:me )?(?:the |my )?desktop|go to (?:the |my )?desktop|clear (?:the |my )?screen", ["win", "d"], "Showed the desktop"),
     (r"(?:open |make |start )?(?:a )?new tab", ["ctrl", "t"], "New tab"),
     (r"close (?:this |the |that )?tab", ["ctrl", "w"], "Closed the tab"),
     (r"(?:reopen|bring back|restore|undo close) (?:the |that |my )?(?:last |closed )*tab", ["ctrl", "shift", "t"],
@@ -1478,6 +1512,41 @@ WA_ASK = r"(?:,? (?:and |like |to see |to find out |for |tell me |then tell me )
 WA_NOT = r"(?:my|me|it|this|that|whatsapp|messages|chats|everything|all|them|the|a)"
 
 
+SAYING = r"(?:,? (?:saying|that says|to say|and say|and tell (?:him|her|them)(?: that)?|telling (?:him|her|them)(?: that)?|that|:)) (.+)"
+
+
+def whatsapp_send(core: str, original: str = ""):
+    """"message Rahul on WhatsApp saying I'll be late", "send a WhatsApp message to Mom", "text Rahul that I'm here"."""
+    core = re.sub(r"\s*,\s*", " ", core)
+    if re.fullmatch(r"(?:send |write )?(?:a |an )?(?:whatsapp )?message(?: someone| somebody)?(?: on whatsapp)?", core):
+        return {"do": "wa_send", "name": "", "text": ""}
+    m = re.fullmatch(r"(?:send |write )?(?:a |an )?(?:whatsapp )?(?:message|msg|text) (?:to )?(.+?)(?: on whatsapp)?"
+                     r"(?:" + SAYING + r")?", core) or \
+        re.fullmatch(r"(?:text|whatsapp|ping) (.+?)(?: on whatsapp)?(?:" + SAYING + r")?", core) or \
+        re.fullmatch(r"(?:tell|ask) (.+?) on whatsapp(?:" + SAYING + r"| (?=to |if |whether )(.+))", core)
+    if not m:
+        return None
+    name = re.sub(r"^(?:the|my)\s+", "", m[1]).strip(" ,.")
+    text = next((g for g in m.groups()[1:] if g), "").strip()
+    if text and original:  # the message as you said it, not lower-cased
+        words = [re.escape(w) for w in re.findall(r"[\w']+", text)]
+        if words and (o := re.search(r"\W+".join(words), original, re.I)):
+            text = original[o.start():].strip().rstrip(".")
+    if re.fullmatch(r"(?:this|that|it|these|those|them|something|me|someone|somebody|what|who|why|how|where|when|"
+                    r"which|is|are)", name) or len(name) > 40 or \
+            re.search(r"\b(?:messages|chats|whatsapp)\b", name):
+        return None
+    return {"do": "wa_send", "name": name, "text": text}
+
+
+def spoken_name(said: str) -> str:
+    """"his name is S-A-M" -> "sam"; "it's Rahul" -> "rahul"."""
+    t = re.sub(r"^(?:(?:his|her|their|the) name is|it's|it is|its|name is|to|the)\s+", "", clean(said)).strip(" .")
+    if re.fullmatch(r"(?:[a-z][\s.-]+)+[a-z]", t):  # spelled out letter by letter
+        t = re.sub(r"[\s.-]", "", t)
+    return t
+
+
 def whatsapp_chat(core: str):
     """One chat or group, by name: "check the design team group, what's the remaining task"."""
     def asked(q):
@@ -1510,6 +1579,11 @@ GENERIC_PLAY = r"(?:a |some |any |the |me )*(?:song|songs|music|something|video|
 def youtube_request(t: str):
     """"play Arijit Singh on YouTube", "open YouTube and play lofi", "play the song Kesariya"."""
     core = re.sub(CORE_LEAD, "", t).strip(" .,!?")
+    core = re.sub(r"^(?:now|then|okay|ok|so)\b,? ", "", core)
+    nth = {"first": 1, "1st": 1, "top": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "fifth": 5}
+    if m := re.fullmatch(r"(?:play|open|click|start|watch)(?: on)? (?:the )?(first|1st|top|second|2nd|third|3rd|fourth|fifth)"
+                         r"(?: one| video| result| song| link)?(?: on (?:the |my )?(?:screen|page|youtube|list))?", core):
+        return {"do": "youtube", "query": "", "pick": nth[m[1]]}
     m = re.fullmatch(r"(?:(?:open|go to) youtube,?(?: and| then)? |on youtube,? )?(?:play|put on|start playing|search and "
                      r"play) (?:me )?(.+?)(?: (?:on|in|from|using) youtube)?", core)
     if not m:
@@ -1605,6 +1679,8 @@ def companion_request(t: str, original: str = ""):
                     r"recordings)(?: again)?(?: to (?:tune|improve) .*)?", core):
         return {"do": "voice_log", "how": "on"}
     # WhatsApp
+    if (send := whatsapp_send(core, original)):
+        return send
     if (chat := whatsapp_chat(core)):
         return chat
     if re.search(r"\b(?:who|whom|anyone|anybody) (?:haven't|have not|didn't|did not|do i (?:need|have) to|should i|i "

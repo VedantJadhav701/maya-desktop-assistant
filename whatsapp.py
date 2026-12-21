@@ -266,6 +266,31 @@ def open_named(said: str, now: datetime = None):
             win32gui.ShowWindow(h, win32con.SW_SHOWMINNOACTIVE)
 
 
+def focus_box() -> bool:
+    """Put the cursor in the open chat's message box. WhatsApp must be in front to type into it."""
+    import uiautomation as auto
+    h = window()
+    if not h:
+        return False
+    main = _find(auto.ControlFromHandle(h), "main")
+    if main is None:
+        return False
+    for c, d in auto.WalkControl(main, maxDepth=25):
+        if c.ControlTypeName == "EditControl" and (c.Name or "").startswith("Type a message"):
+            c.SetFocus()
+            return True
+    return False
+
+
+def last_sent() -> str:
+    """The text of the newest message in the open chat, if it's yours: to check a send went through."""
+    got = read()
+    if not got or not got[1][1]:
+        return ""
+    mine, text, at = got[1][1][-1]
+    return text if mine else ""
+
+
 def open_chat_text() -> str:
     """The open chat, as text: for "save this for later" and for the day's memory."""
     got = read()

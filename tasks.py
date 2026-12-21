@@ -1594,6 +1594,16 @@ def companion_request(t: str, original: str = ""):
     if re.fullmatch(r"(?:start|turn on|resume|enable) (?:the )?suggest(?:ing|ions)(?: again)?|you can suggest(?: things)?"
                     r"(?: again)?", core):
         return {"do": "watch", "how": "suggest_on"}
+    # Your kept recordings (voicelog.py)
+    if re.fullmatch(r"(?:delete|clear|erase|remove|wipe)(?: all)? (?:of )?(?:my|the|your)? ?(?:voice )?(?:recordings|"
+                    r"voice recordings|voice clips|recorded voice)(?: you (?:have|kept|saved))?", core):
+        return {"do": "voice_log", "how": "clear"}
+    if re.fullmatch(r"(?:stop|don't|do not|no more) (?:keeping|saving|recording|keep|save|record) my (?:voice|recordings|"
+                    r"voice recordings)(?: anymore| any more)?", core):
+        return {"do": "voice_log", "how": "off"}
+    if re.fullmatch(r"(?:start |you can )?(?:keep|keeping|save|saving|record|recording) my (?:voice|recordings|voice "
+                    r"recordings)(?: again)?(?: to (?:tune|improve) .*)?", core):
+        return {"do": "voice_log", "how": "on"}
     # WhatsApp
     if (chat := whatsapp_chat(core)):
         return chat

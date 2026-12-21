@@ -98,6 +98,7 @@ class Settings:
         self.data.setdefault("paused_until", 0)
         self.data.setdefault("skip", [])  # apps and sites you said not to watch
         self.data.setdefault("profile_day", "")
+        self.data.setdefault("keep_voice", False)  # keep your last 20 spoken requests, to tune hearing: voicelog.py
 
     def save(self):
         with self.lock:

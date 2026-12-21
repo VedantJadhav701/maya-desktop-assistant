@@ -356,6 +356,9 @@ class Brain:
         self.watching = watch.Settings()
         self.glimpses, self.saved, self.replies = watch.Glimpses(), later.Saved(), whatsapp.Replies()
         self.post("watching", self.watching.watching())
+        import voicelog
+        self.voicelog = voicelog.VoiceLog()
+        self.post("keep_voice", self.watching["keep_voice"])
         self.words = tasks.Words()
         apps = self.loop.run_in_executor(None, self.apps.load)
         self.models = await self.loop.run_in_executor(None, assistant.Models, self.args.model)
@@ -455,7 +458,11 @@ class Brain:
                 self.set("thinking")
                 text = await self.models.transcribe(audio)  # no hint words: on a noise, Whisper would say them
                 print(f"Heard: {text!r} ({len(audio) / 16000:.1f}s)", flush=True)
+                raw = text
                 text, fixed = self.words.fix(text)  # your own names, spelled your way
+                if self.watching["keep_voice"] and re.search(r"\w", raw):  # for tuning Maya's ears to your voice
+                    took = "" if self.dictating or self.typing else self.tasks.understand(text)["do"]
+                    self.loop.run_in_executor(None, self.voicelog.add, audio, raw, text, took)
                 if fixed:
                     print(f"Fixed words: {fixed}", flush=True)
                 if (self.tasks.clean(text) in PHANTOMS and len(audio) < 2.5 * 16000) or \
@@ -712,7 +719,8 @@ class Brain:
         elif intent["do"] in ("notes_start", "notes_stop", "notes_read"):
             return await getattr(self, intent["do"])(intent)
         elif intent["do"] in ("save_later", "saved_list", "saved_open", "saved_remove", "watch", "whatsapp",
-                              "whatsapp_chat", "recall_seen", "recall_at", "about_me", "agent", "youtube"):
+                              "whatsapp_chat", "recall_seen", "recall_at", "about_me", "agent", "youtube",
+                              "voice_log"):
             return await getattr(self, {"whatsapp": "whatsapp_check", "watch": "watch_mode"}.get(intent["do"], intent["do"]))(intent)
         elif intent["do"] == "activity":
             said, shown = self.activity_mod.report(self.activity, intent["day"], intent["what"], intent["week"])
@@ -2540,6 +2548,33 @@ class Brain:
             self.post("note", "Watching your screen to help you. I skip passwords, banking and private windows."
                       if on else "Stopped watching your screen.")
 
+    async def set_keep_voice(self, on: bool):
+        if self.ready:
+            self.watching["keep_voice"] = bool(on)
+            self.post("keep_voice", bool(on))
+            self.post("note", "I'll keep your last 20 requests on this computer, to tune my hearing to your voice."
+                      if on else "I won't keep your recordings any more. Say \u201cdelete my recordings\u201d to "
+                      "remove the ones I have.")
+
+    async def clear_voice(self):
+        if self.ready:
+            n = await self.loop.run_in_executor(None, self.voicelog.clear)
+            self.post("note", f"Deleted {n} recording{'s' if n != 1 else ''}." if n else "There were no recordings.")
+
+    async def voice_log(self, intent: dict):
+        how = intent["how"]
+        if how == "clear":
+            n = await self.loop.run_in_executor(None, self.voicelog.clear)
+            return await self.speak(f"Done. I deleted {num2words(n)} recording{'s' if n != 1 else ''}." if n else
+                                    "There weren't any recordings to delete.")
+        self.watching["keep_voice"] = how == "on"
+        self.post("keep_voice", how == "on")
+        if how == "on":
+            return await self.speak("Okay. I'll keep your last twenty requests on this computer, so my hearing can "
+                                    "be tuned to your voice.")
+        return await self.speak("Okay, I've stopped keeping your recordings. The ones I have are still here until "
+                                "you say delete my recordings.")
+
     async def open_about_me(self):
         if self.ready:
             if not self.aboutme.FILE.exists():
@@ -2651,6 +2686,10 @@ class Window:
         self.menu.add_checkbutton(label="Watch my screen", variable=self.watch_var,
                                   command=lambda: brain.call("set_watching", self.watch_var.get()))
         self.menu.add_command(label="What Maya knows about me…", command=lambda: brain.call("open_about_me"))
+        self.voice_var = tk.BooleanVar(value=False)
+        self.menu.add_checkbutton(label="Keep my last 20 recordings", variable=self.voice_var,
+                                  command=lambda: brain.call("set_keep_voice", self.voice_var.get()))
+        self.menu.add_command(label="Delete my recordings", command=lambda: brain.call("clear_voice"))
         self.menu.add_command(label="Edit my words\u2026", command=lambda: os.startfile(ROOT / "words.txt"))
         self.menu.add_command(label="Open the call and podcast page",
                               command=lambda: os.startfile(f"http://127.0.0.1:{brain.args.port}/"))
@@ -2808,6 +2847,8 @@ class Window:
     def handle(self, kind, *data):
         if kind == "save":
             self.brain.call("save_now")
+        elif kind == "keep_voice":
+            self.voice_var.set(bool(data[0]))
         elif kind == "watching":
             self.watching = data[0]
             self.watch_var.set(bool(data[0]))

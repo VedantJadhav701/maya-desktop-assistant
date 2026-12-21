@@ -35,6 +35,11 @@ PORT = 7861
 VOICE, TONE = "caramel-2-female", "normal"
 LISTEN_FIRST, LISTEN_AFTER = 8, 6  # seconds to wait for you to start talking
 END_FRAMES = 22  # about 0.7 s of silence ends what you say: requests often have a pause in them
+EARLY_FRAMES = 5  # after 0.16 s of quiet Whisper starts on what you said so far, while the pause goes on
+QUICK_FRAMES = 9  # a whole command that needs no model ("new tab", "volume up") runs after 0.3 s of quiet
+EARLY_MAX = 4 * 16000 // 512  # only short requests are written down early: long ones are rarely commands
+QUICK = {"keys", "volume", "media", "window", "switch", "open"}  # done on this computer, no model needed
+UNFINISHED = re.compile(r"\b(?:and|then|to|the|a|an|with|in|on|for|of|my|this|that|open)$")
 HISTORY_IDLE = 600  # after 10 quiet minutes, small talk starts fresh
 SLEPT = timedelta(minutes=3)  # a longer gap in the clock means the laptop slept; shorter naps get no hello
 VOICED_FRAMES = 8  # at least a quarter second of voice, so a click or a cough isn't a request
@@ -455,13 +460,15 @@ class Brain:
                 self.mic.hold = False
             follow, noises = bool(intro), 0
             while True:
-                audio = await self.listen(12 if self.dictating or self.typing else
-                                          LISTEN_AFTER if follow else LISTEN_FIRST)
+                audio, text = await self.listen(12 if self.dictating or self.typing else
+                                                LISTEN_AFTER if follow else LISTEN_FIRST)
                 if audio is None:
                     break
                 self.set("thinking")
-                text = await self.models.transcribe(audio)  # no hint words: on a noise, Whisper would say them
-                print(f"Heard: {text!r} ({len(audio) / 16000:.1f}s)", flush=True)
+                early = text is not None
+                if not early:
+                    text = await self.models.transcribe(audio)  # no hint words: on a noise, Whisper would say them
+                print(f"Heard: {text!r} ({len(audio) / 16000:.1f}s{', early' if early else ''})", flush=True)
                 raw = text
                 text, fixed = self.words.fix(text)  # your own names, spelled your way
                 if self.watching["keep_voice"] and re.search(r"\w", raw):  # for tuning Maya's ears to your voice
@@ -509,19 +516,31 @@ class Brain:
             self.set("sleeping")
 
     async def listen(self, timeout: float):
+        """What you say next, as (audio, text). Whisper starts during the pause at the end, so the words are
+        usually ready when the pause is over; text is None if it couldn't start early. A whole command that
+        needs no model ends the pause after 0.3 s instead of 0.7 s."""
         from assistant import MAX_TURN_FRAMES, PRE_ROLL, START_FRAMES
         self.mic.drain()
         self.vad.reset()
         self.set("listening")
         recent, turn, loud, quiet, voiced = deque(maxlen=PRE_ROLL), None, 0, 0, 0
+        early, tries = None, 0  # the task writing down what you said so far, and how often it started
+        checked = None  # the early answer already asked whether it's a quick command
+        quick_ok = not (self.dictating or self.typing or self.pending or self.wa_draft or self.wa_ask)
         give_up = time.monotonic() + timeout
+
+        def ready():  # the early words, once Whisper has them
+            if early and early.done() and not early.cancelled() and early.exception() is None:
+                return early.result()
+            return None
+
         while True:
             try:
                 x = await asyncio.wait_for(self.mic.frames.get(), 1.0)
             except asyncio.TimeoutError:
                 x = None
             if turn is None and time.monotonic() > give_up:
-                return None
+                return None, None
             if x is None or len(x) != 512:
                 continue
             p = self.vad(x)
@@ -531,16 +550,42 @@ class Brain:
                 if loud >= START_FRAMES:
                     turn, voiced, quiet = list(recent), loud, 0
                     self.set("hearing")
-            else:
-                turn.append(x)
-                voiced += p > 0.5
-                quiet = quiet + 1 if p < 0.35 else 0
-                if quiet >= END_FRAMES or len(turn) >= MAX_TURN_FRAMES:
-                    if voiced >= VOICED_FRAMES:
-                        return np.concatenate(turn)
-                    turn, loud = None, 0  # just a noise: keep listening
-                    recent.clear()
-                    self.set("listening")
+                continue
+            turn.append(x)
+            voiced += p > 0.5
+            quiet = quiet + 1 if p < 0.35 else 0
+            if quiet == 0:  # you went on talking: the early words were only half of it
+                early = None
+            if quiet == EARLY_FRAMES and not early and tries < 2 and len(turn) <= EARLY_MAX \
+                    and voiced >= VOICED_FRAMES:
+                tries += 1
+                early = asyncio.ensure_future(self.models.transcribe(np.concatenate(turn)))
+            if quiet >= QUICK_FRAMES and quick_ok and early is not checked and (text := ready()) is not None:
+                checked = early  # look at each early answer once
+                if self.quick(text):
+                    print(f"Quick command after {quiet * 32} ms of quiet", flush=True)
+                    return np.concatenate(turn), text
+            if quiet >= END_FRAMES or len(turn) >= MAX_TURN_FRAMES:
+                if voiced >= VOICED_FRAMES:
+                    if early and quiet >= END_FRAMES:
+                        try:
+                            await asyncio.wait_for(asyncio.shield(early), 2)
+                        except Exception:
+                            pass
+                    return np.concatenate(turn), (ready() if quiet >= END_FRAMES else None)
+                turn, loud, early, tries = None, 0, None, 0  # just a noise: keep listening
+                recent.clear()
+                self.set("listening")
+
+    def quick(self, text: str) -> bool:
+        """Is this a whole command Maya can do at once, without a model? Then there's no point waiting."""
+        t = self.tasks.clean(self.words.fix(text)[0])
+        if not t or len(t.split()) > 6 or UNFINISHED.search(t) or t in PHANTOMS:
+            return False
+        try:
+            return self.tasks.understand(t).get("do") in QUICK
+        except Exception:
+            return False
 
     async def speak(self, sentences, show: str = None, fresh: bool = True):
         """Say sentences out loud as they come. While Maya talks the mic is ignored, so it doesn't hear itself."""

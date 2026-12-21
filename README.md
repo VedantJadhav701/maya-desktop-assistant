@@ -22,6 +22,14 @@ It was built for, and runs on, a laptop with a 4 GB RTX 3050.
 - Find files on your computer by what's in them.
 - Run small step-by-step jobs ("open Chrome, then search for…").
 
+**Agent mode: she works the computer for you**
+- Say "agent, search YouTube for lofi music", "take over and open Notepad then write hello", or end a request with "by yourself".
+- Each step she reads the window in front as a list of its buttons, links and fields, picks the one next step, and does it. The mouse glides along a natural curve with an amber ring around it, and she types at a person's pace.
+- In a browser she reads only the web page and the address bar, never the browser's own buttons.
+- She asks before anything that sends, deletes, pays, signs in or closes. She never types passwords or codes, and she won't work on banking or password pages.
+- Move the mouse or press **Esc** to take over. She also stops after 15 steps, or when she's going in circles.
+- It suits short jobs of a few steps. Each step takes a few seconds, because the model runs on the CPU.
+
 **Remember**
 - Reminders, a to-do list, and things you ask her to remember about you.
 - "Save this for later" (or **Ctrl+Alt+S**) keeps the page, chat or file in front of you, with a thumbnail.

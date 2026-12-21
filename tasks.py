@@ -1515,27 +1515,46 @@ WA_NOT = r"(?:my|me|it|this|that|whatsapp|messages|chats|everything|all|them|the
 SAYING = r"(?:,? (?:saying|that says|to say|and say|and tell (?:him|her|them)(?: that)?|telling (?:him|her|them)(?: that)?|that|:)) (.+)"
 
 
+def _as_said(text: str, original: str) -> str:
+    """The same words as you said them, with your capitals, from the original transcript."""
+    words = [re.escape(w) for w in re.findall(r"[\w']+", text)]
+    if words and original and (o := re.search(r"\W+".join(words), original, re.I)):
+        return original[o.start():o.end()].strip()
+    return text
+
+
 def whatsapp_send(core: str, original: str = ""):
-    """"message Rahul on WhatsApp saying I'll be late", "send a WhatsApp message to Mom", "text Rahul that I'm here"."""
+    """"message Sam on WhatsApp saying I'll be late", "send a WhatsApp message to Mom", "text Sam that I'm here",
+    "message on WhatsApp to Sam to wake me up at 6:30" (a request: "Please wake me up at 6:30")."""
     core = re.sub(r"\s*,\s*", " ", core)
-    if re.fullmatch(r"(?:send |write )?(?:a |an )?(?:whatsapp )?message(?: someone| somebody)?(?: on whatsapp)?", core):
-        return {"do": "wa_send", "name": "", "text": ""}
-    m = re.fullmatch(r"(?:send |write )?(?:a |an )?(?:whatsapp )?(?:message|msg|text) (?:to )?(.+?)(?: on whatsapp)?"
-                     r"(?:" + SAYING + r")?", core) or \
-        re.fullmatch(r"(?:text|whatsapp|ping) (.+?)(?: on whatsapp)?(?:" + SAYING + r")?", core) or \
-        re.fullmatch(r"(?:tell|ask) (.+?) on whatsapp(?:" + SAYING + r"| (?=to |if |whether )(.+))", core)
+    on_wa = bool(re.search(r"\b(?:on|in|via|over|through|using) whatsapp\b|\bwhatsapp (?:message|msg)\b", core))
+    core = re.sub(r"\s*\b(?:on|in|via|over|through|using) whatsapp\b", "", core).strip()
+    core = re.sub(r"^(?:send|write|drop)(?: a| an)?(?: whatsapp)? (?=message|msg|text)", "", core)
+    core = re.sub(r"^(?:a |an )?whatsapp (?=message|msg)", "", core)
+    if re.fullmatch(r"(?:message|msg|text)(?: someone| somebody)?", core):
+        return {"do": "wa_send", "name": "", "text": ""} if on_wa or core else None
+    name_ = r"((?!to\b|that\b|saying\b)[a-z][\w'.-]*(?: (?!to\b|that\b|saying\b|and\b)[a-z][\w'.-]*){0,2}?)"
+    m = re.fullmatch(r"(?:message|msg|text|ping|whatsapp) (?:to )?" + name_ + r"(?:" + SAYING + r"| to (.+))?", core)
+    if not m and on_wa:
+        m = re.fullmatch(r"(?:tell|ask) " + name_ + r"(?:" + SAYING + r"| (?=to |if |whether )(.+))", core)
     if not m:
         return None
     name = re.sub(r"^(?:the|my)\s+", "", m[1]).strip(" ,.")
-    text = next((g for g in m.groups()[1:] if g), "").strip()
-    if text and original:  # the message as you said it, not lower-cased
-        words = [re.escape(w) for w in re.findall(r"[\w']+", text)]
-        if words and (o := re.search(r"\W+".join(words), original, re.I)):
-            text = original[o.start():].strip().rstrip(".")
     if re.fullmatch(r"(?:this|that|it|these|those|them|something|me|someone|somebody|what|who|why|how|where|when|"
-                    r"which|is|are)", name) or len(name) > 40 or \
-            re.search(r"\b(?:messages|chats|whatsapp)\b", name):
+                    r"which|is|are|us)", name) or re.search(r"\b(?:messages|chats|whatsapp)\b", name):
         return None
+    if m[2]:
+        text = _as_said(m[2], original).rstrip(".")
+    elif m[3]:  # "to wake me up at 6:30": what you want them to do, so ask them
+        ask = re.sub(r"\bwake up me\b", "wake me up", m[3])
+        said = _as_said(m[3], original).rstrip(".")
+        if said.lower() != m[3].lower():
+            said = ask
+        said = re.sub(r"\bwake up me\b", "wake me up", said, flags=re.I)
+        text = "Please " + said[:1].lower() + said[1:] if not re.match(r"(?:if|whether)\b", said, re.I) else \
+            "Can you tell me " + said
+    else:
+        text = ""
     return {"do": "wa_send", "name": name, "text": text}
 
 

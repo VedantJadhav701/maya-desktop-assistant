@@ -282,6 +282,54 @@ def focus_box() -> bool:
     return False
 
 
+def in_front() -> bool:
+    """Is WhatsApp the window in front? Its web view (msedgewebview2, a child process) counts: it takes the front
+    when the cursor is in the message box."""
+    import psutil
+    import win32gui
+    import win32process
+    h = window()
+    front = win32gui.GetForegroundWindow()
+    if not h or not front:
+        return False
+    if front == h:
+        return True
+    try:
+        mine = win32process.GetWindowThreadProcessId(h)[1]
+        proc = psutil.Process(win32process.GetWindowThreadProcessId(front)[1])
+        return any(p.pid == mine for p in [proc] + proc.parents())
+    except Exception:
+        return False
+
+
+def _box():
+    import uiautomation as auto
+    h = window()
+    main = _find(auto.ControlFromHandle(h), "main") if h else None
+    if main is None:
+        return None
+    for c, d in auto.WalkControl(main, maxDepth=25):
+        if c.ControlTypeName == "EditControl" and (c.Name or "").startswith("Type a message"):
+            return c
+    return None
+
+
+def box_state() -> tuple:
+    """(the cursor is in the message box, what the box holds)."""
+    import uiautomation as auto
+    box = _box()
+    if box is None:
+        return False, ""
+    try:
+        text = box.GetValuePattern().Value or ""
+    except Exception:
+        text = ""
+    focused = auto.GetFocusedControl()
+    here = bool(focused) and focused.ControlTypeName == "EditControl" and \
+        (focused.Name or "").startswith("Type a message")
+    return here, text
+
+
 def last_sent() -> str:
     """The text of the newest message in the open chat, if it's yours: to check a send went through."""
     got = read()

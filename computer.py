@@ -83,11 +83,17 @@ def bring(hwnd) -> bool:
         user32.SetForegroundWindow(hwnd)
     finally:
         user32.AttachThreadInput(mine, theirs, False)
-    for _ in range(20):
-        if user32.GetForegroundWindow() == hwnd:
-            time.sleep(0.05)  # let it settle before keys arrive
-            return True
-        time.sleep(0.02)
+    for attempt in range(2):
+        for _ in range(20):
+            if user32.GetForegroundWindow() == hwnd:
+                time.sleep(0.05)  # let it settle before keys arrive
+                return True
+            time.sleep(0.02)
+        if attempt == 0:
+            # Windows lets the app that made the last input change the front window: tap a key nobody has (F24)
+            _send([(0x87, 0, 0), (0x87, 0, 2)])
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
     return user32.GetForegroundWindow() == hwnd
 
 

@@ -2458,28 +2458,73 @@ class Brain:
         if chat is None:
             return await self.speak(f"I couldn't find {name} in your recent WhatsApp chats. Open their chat once, "
                                     "and ask me again.")
-        hwnd = self.whatsapp.window()
-        await run(None, c.bring, hwnd)  # typing needs WhatsApp in front
-        await asyncio.sleep(0.3)
-        if not await self.on_ui(self.whatsapp.focus_box):
-            return await self.speak(f"I opened {chat['name']}, but I couldn't find the message box.")
-        await asyncio.sleep(0.2)
-        await run(None, c.type_text, text)
+        why = await self.wa_write(text)
+        if why:
+            return await self.speak(f"I opened {chat['name']}, but {why} So I didn't write anything. Click "
+                                    "WhatsApp once and ask me again.")
         self.wa_draft = (time.time(), chat["name"], text)
-        print(f"WhatsApp draft for a chat ({len(text)} characters)", flush=True)
+        print(f"WhatsApp draft for a chat ({len(text)} characters): in the box", flush=True)
         return await self.speak(f"I've written to {chat['name']}: {text}. Should I send it?",
                                 show=f"To {chat['name']}:\n{text}\n\nSay \u201cyes\u201d to send or \u201cno\u201d to delete it.")
 
+    async def wa_write(self, text: str) -> str:
+        """Put text in the open chat's message box, checking every step. Returns "" or what went wrong, as a
+        sentence. Keys only ever go to WhatsApp: if it isn't in front, nothing is typed."""
+        import win32gui
+        c, run = self.computer, self.loop.run_in_executor
+        hwnd = self.whatsapp.window()
+        if not hwnd:
+            return "WhatsApp closed."
+        why = ""
+        for attempt in range(3):
+            if attempt:
+                await asyncio.sleep(0.6)  # WhatsApp may still be drawing the chat it just opened
+            if not (await run(None, c.bring, hwnd) or self.whatsapp.in_front()):
+                why = "Windows wouldn't let me bring WhatsApp to the front."
+                print(f"WhatsApp write, try {attempt + 1}: not in front", flush=True)
+                continue
+            await asyncio.sleep(0.25)
+            await self.on_ui(self.whatsapp.focus_box)
+            await asyncio.sleep(0.2)
+            here, had = await self.on_ui(self.whatsapp.box_state)
+            if not here:
+                why = "I couldn't put the cursor in the message box."
+                print(f"WhatsApp write, try {attempt + 1}: cursor not in the box", flush=True)
+                continue
+            if not self.whatsapp.in_front():
+                why = "another window came in front."
+                continue
+            if had.strip():
+                await run(None, c.press, ["ctrl", "a"])  # replace an old draft
+            await run(None, c.type_text, text)
+            await asyncio.sleep(0.35)
+            here, now = await self.on_ui(self.whatsapp.box_state)
+            if text[:20].strip().lower() in now.lower():
+                return ""
+            why = "the text didn't show up in the message box."
+            print(f"WhatsApp write, try {attempt + 1}: text not in the box after pasting", flush=True)
+        return why
+
     async def wa_send_now(self, name: str, text: str):
+        import win32gui
         c, run = self.computer, self.loop.run_in_executor
         hwnd = self.whatsapp.window()
         if not hwnd:
             return await self.speak("WhatsApp closed, so I couldn't send it.")
-        await run(None, c.bring, hwnd)
-        await asyncio.sleep(0.3)
-        await self.on_ui(self.whatsapp.focus_box)
-        await asyncio.sleep(0.15)
+        here, now = False, ""
+        if self.whatsapp.in_front() or await run(None, c.bring, hwnd):
+            await asyncio.sleep(0.25)
+            await self.on_ui(self.whatsapp.focus_box)
+            await asyncio.sleep(0.15)
+            here, now = await self.on_ui(self.whatsapp.box_state)
+        if not here or text[:20].strip().lower() not in now.lower():  # the draft went missing: write it again
+            print(f"WhatsApp send: draft {'missing' if here else 'not reachable'}, writing it again", flush=True)
+            if why := await self.wa_write(text):
+                return await self.speak(f"I couldn't send it: {why} Nothing was sent.")
+        if not self.whatsapp.in_front():  # Enter only ever goes to WhatsApp
+            return await self.speak("WhatsApp went behind another window, so I didn't press send.")
         await run(None, c.press, ["enter"])
+        print("WhatsApp send: pressed enter", flush=True)
         await asyncio.sleep(1.2)
         last = await self.on_ui(self.whatsapp.last_sent)
         words = re.findall(r"\w+", text.lower())[:4]

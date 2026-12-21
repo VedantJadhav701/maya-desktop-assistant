@@ -1,0 +1,9 @@
+# voice | tone | text
+f | normal | Hey! Um, quick question. <p:200> Why does your laptop sound like a person?
+m | happy | Okay, so... you know that voice model? The one that only runs on a Mac?
+f | normal | Yeah. And you, uh, you don't have a Mac.
+m | normal 20 | I do not have a Mac. <p:500> It's talking on my Windows laptop. Right now.
+f | excited | Wait, wait, hold on. You're telling me this is it? This is the laptop?
+m | serious 30 | Listen to me. <p:500> We are both the laptop.
+f | thinking 30 | Oh. <p:500> Wow. I... I thought I had plans this weekend.
+m | happy | Well, now you do. So, what should we say next?

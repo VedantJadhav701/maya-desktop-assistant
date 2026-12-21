@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Call Caramel</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='4' fill='%23e7a33e'/><path d='M2 9c3-6 5 4 7 0s3-3 5-1' stroke='%23431407' stroke-width='2.4' fill='none' stroke-linecap='round'/></svg>">
+<style>
+  /* Amber page, burnt-sugar ink, salt-white for the caller's own words. */
+  :root {
+    --amber: #e7a33e;
+    --amber-deep: #d98d22;
+    --burnt: #431407;
+    --burnt-soft: #6a2a0c;
+    --salt: #fffaf0;
+    --red: #a11616;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background: var(--amber);
+    color: var(--burnt);
+    font: 1.125rem/1.5 Candara, Optima, "Gill Sans", "Trebuchet MS", sans-serif;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: clamp(2.5rem, 7vw, 4.75rem); line-height: 1; letter-spacing: -0.03em; font-weight: 700; }
+  :focus-visible { outline: 3px solid var(--burnt); outline-offset: 3px; }
+
+  .stage { padding: clamp(1.25rem, 4vw, 3rem) clamp(1.25rem, 6vw, 5rem) 0; }
+  .status { margin-top: 0.5rem; font-size: 1.375rem; min-height: 1.5em; }
+  canvas { display: block; width: 100%; height: clamp(120px, 24vh, 220px); }
+
+  main { padding: 0 clamp(1.25rem, 6vw, 5rem) 3rem; max-width: 72rem; width: 100%; }
+  button { font: inherit; font-weight: 700; color: var(--salt); background: var(--burnt); border: 0;
+           border-radius: 999px; min-height: 3.5rem; padding: 0 2.25rem; font-size: 1.25rem; cursor: pointer; }
+  button:hover { background: var(--burnt-soft); }
+  button:disabled { opacity: 0.6; cursor: wait; }
+  button.end { background: var(--red); }
+  button.end:hover { background: #7f0f0f; }
+  button.quiet { background: none; color: var(--burnt); box-shadow: inset 0 0 0 2px var(--burnt); }
+  button.quiet:hover, button.quiet[aria-pressed="true"] { background: var(--burnt); color: var(--salt); }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.5rem; }
+
+  #incall { position: sticky; top: 0; background: var(--amber); padding: 0.5rem 0; z-index: 1; }
+  #incall .actions { margin-top: 0; }
+
+  fieldset { border: 0; padding: 0; margin: 0; }
+  .modes { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.5rem; }
+  .modes label { cursor: pointer; border-radius: 999px; padding: 0.5rem 1.5rem; font-weight: 700; box-shadow: inset 0 0 0 2px var(--burnt); }
+  .modes label:has(:checked) { background: var(--burnt); color: var(--salt); }
+  .modes label:has(:focus-visible) { outline: 3px solid var(--burnt); outline-offset: 3px; }
+  .modes input { position: absolute; opacity: 0; pointer-events: none; }
+  .podcast { display: grid; gap: 1.25rem; max-width: 44rem; }
+  .lengths .people { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 0 1.5rem; }
+  input[type="file"] { font: inherit; }
+  .ask { display: flex; gap: 0.75rem; margin-top: 0.75rem; max-width: 44rem; }
+  .ask input { flex: 1; }
+  .ask button { min-height: 3rem; font-size: 1.125rem; padding: 0 1.5rem; }
+  .log .who { display: block; font-size: 1rem; font-weight: 700; }
+  legend, .label { font-weight: 700; padding: 0; margin-bottom: 0.5rem; display: block; }
+  .people { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 0 2.5rem; max-width: 60rem; }
+  .person { display: grid; grid-template-columns: auto 1fr; gap: 0 0.75rem; align-items: start; padding: 0.625rem 0; cursor: pointer; }
+  .person input { width: 1.25rem; height: 1.25rem; margin: 0.25rem 0 0; accent-color: var(--burnt); }
+  .person strong { font-size: 1.25rem; line-height: 1.4; }
+  .person span { grid-column: 2; color: var(--burnt-soft); }
+  details { margin-top: 1rem; }
+  summary { cursor: pointer; font-weight: 700; padding: 0.5rem 0; width: fit-content; }
+  .edit { display: grid; gap: 1rem; padding-top: 0.5rem; max-width: 44rem; }
+  .pair { display: flex; flex-wrap: wrap; gap: 1rem; }
+  select, input[type="text"], textarea { font: inherit; color: var(--burnt); background: var(--salt); border: 2px solid var(--burnt);
+           border-radius: 0.5rem; padding: 0.5rem 0.75rem; width: 100%; }
+  .pair select { width: 12rem; }
+  textarea { min-height: 8rem; field-sizing: content; resize: vertical; }
+
+  .mic { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem 1rem; margin-top: 1.25rem; }
+  .mic label { flex: 1 1 18rem; max-width: 28rem; }
+  .mic button { min-height: 3rem; font-size: 1.125rem; padding: 0 1.5rem; }
+  .level { height: 0.75rem; max-width: 44rem; margin-top: 0.75rem; border-radius: 999px; background: var(--amber-deep); overflow: hidden; }
+  .level div { height: 100%; width: 100%; background: var(--burnt); transform: scaleX(0); transform-origin: left; }
+  #micSays { margin-top: 0.5rem; max-width: 44rem; }
+
+  .log { margin-top: 2rem; max-width: 44rem; display: grid; gap: 0.75rem; justify-items: start; }
+  .log p { max-width: 36rem; font-size: 1.25rem; overflow-wrap: anywhere; }
+  .log .you { justify-self: end; background: var(--salt); border-radius: 1.25rem 1.25rem 0.25rem 1.25rem; padding: 0.625rem 1.125rem; }
+  .log .cut { color: var(--burnt-soft); font-size: 1rem; }
+  .problem { margin-top: 1rem; background: var(--salt); color: var(--red); font-weight: 700; border-radius: 0.5rem; padding: 0.75rem 1rem; max-width: 44rem; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  fieldset { min-width: 0; }
+</style>
+</head>
+<body>
+<header class="stage">
+  <h1 id="title">Call Caramel</h1>
+  <p class="status" id="status" role="status">Pick who answers, then call.</p>
+  <canvas id="strand" aria-hidden="true"></canvas>
+</header>
+<main>
+  <form id="setup">
+    <fieldset class="modes">
+      <legend class="sr">What do you want to do</legend>
+      <label><input type="radio" name="mode" value="call" checked> Call someone</label>
+      <label><input type="radio" name="mode" value="podcast"> Podcast</label>
+    </fieldset>
+    <section id="podSetup" class="podcast" hidden>
+      <label><span class="label">Topic or link</span>
+        <input type="text" id="topic" maxlength="2000" placeholder="Should I learn Rust or Go? Or paste a link to an article"></label>
+      <details>
+        <summary>Or paste text, or choose a file</summary>
+        <div class="edit">
+          <label><span class="label">Text</span><textarea id="paste" maxlength="400000"></textarea></label>
+          <label><span class="label">File: PDF, Word or text</span><input type="file" id="file" accept=".pdf,.docx,.txt,.md,.html,.htm"></label>
+        </div>
+      </details>
+      <fieldset class="lengths">
+        <legend>Length</legend>
+        <div class="people">
+          <label class="person"><input type="radio" name="length" value="short"><strong>Short</strong><span>About a minute</span></label>
+          <label class="person"><input type="radio" name="length" value="normal" checked><strong>Normal</strong><span>About four minutes</span></label>
+          <label class="person"><input type="radio" name="length" value="detailed"><strong>Detailed</strong><span>About ten minutes</span></label>
+        </div>
+      </fieldset>
+    </section>
+    <section id="callSetup">
+    <fieldset>
+      <legend>Who answers</legend>
+      <div class="people" id="people"></div>
+    </fieldset>
+    <details>
+      <summary>Change how they talk</summary>
+      <div class="edit">
+        <div class="pair">
+          <label><span class="label">Voice</span>
+            <select id="voice"><option value="caramel-2-female">Female</option><option value="caramel-2-male">Male</option></select></label>
+          <label><span class="label">Tone</span>
+            <select id="tone"><option value="normal">Normal</option><option value="thinking">Thoughtful</option><option value="happy">Happy</option><option value="excited">Excited</option><option value="serious">Serious</option></select></label>
+        </div>
+        <label><span class="label">First thing they say</span><input type="text" id="greeting" maxlength="300"></label>
+        <label><span class="label">Who they are and what they should do</span><textarea id="instructions" maxlength="3000"></textarea></label>
+      </div>
+    </details>
+    </section>
+    <div class="mic">
+      <label><span class="label">Microphone</span><select id="micPick"><option value="">Browser default</option></select></label>
+      <button type="button" class="quiet" id="testBtn">Test microphone</button>
+    </div>
+    <div class="level" id="level" aria-hidden="true" hidden><div></div></div>
+    <p id="micSays" role="status"></p>
+    <div class="actions"><button id="callBtn" disabled>Call</button></div>
+  </form>
+  <div id="incall" hidden>
+    <div class="actions">
+      <button type="button" class="end" id="endBtn">Hang up</button>
+      <button type="button" class="quiet" id="muteBtn" aria-pressed="false">Mute me</button>
+      <button type="button" class="quiet" id="decideBtn" hidden>You both decide</button>
+    </div>
+    <form class="ask" id="askForm" hidden>
+      <label class="sr" for="askText">Ask the hosts</label>
+      <input type="text" id="askText" maxlength="1000" placeholder="Type a question for the hosts" autocomplete="off">
+      <button>Ask</button>
+    </form>
+  </div>
+  <p class="problem" id="problem" role="alert" hidden></p>
+  <section class="log" id="log" role="log" aria-label="Transcript"></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+
+// ---- Audio threads ----------------------------------------------------------
+const WORKLETS = `
+registerProcessor('mic', class extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Int16Array(512); this.n = 0; }
+  process([input]) {
+    for (const s of input[0] ?? []) {
+      this.buf[this.n++] = Math.max(-1, Math.min(1, s)) * 32767;
+      if (this.n === 512) { this.port.postMessage(this.buf.slice()); this.n = 0; }
+    }
+    return true;
+  }
+});
+// Plays chunks back to back. Markers in the queue say which sentence is being heard.
+registerProcessor('player', class extends AudioWorkletProcessor {
+  constructor() {
+    super(); this.queue = []; this.pos = 0; this.ready = 0; this.playing = false;
+    this.last = 0; this.fade = 1;  // fades hide the click when sound stops or restarts mid-word
+    this.port.onmessage = ({data}) => {
+      if (data === 'stop') { this.queue = []; this.pos = 0; this.ready = 0; this.playing = false; return; }
+      this.queue.push(data);
+      if (data instanceof Float32Array) this.ready += data.length;
+      if (this.ready > 16000 || data.reply !== undefined) this.playing = true;
+    };
+  }
+  process(_, [[out]]) {
+    let i = 0;
+    while (this.playing && i < out.length) {
+      const head = this.queue[0];
+      if (!head) {
+        this.playing = false;
+        if (Math.abs(this.last) > 0.01) this.port.postMessage({gap: true});
+        break;
+      }
+      if (!(head instanceof Float32Array)) { this.port.postMessage(head); this.queue.shift(); continue; }
+      const n = Math.min(out.length - i, head.length - this.pos);
+      for (let k = 0; k < n; k++) {
+        this.fade = Math.min(1, this.fade + 1 / 240);
+        out[i + k] = head[this.pos + k] * this.fade;
+      }
+      this.last = out[i + n - 1];
+      i += n; this.pos += n; this.ready -= n;
+      if (this.pos === head.length) { this.queue.shift(); this.pos = 0; }
+    }
+    for (; i < out.length; i++) { out[i] = this.last *= 0.98; this.fade = 0; }
+    return true;
+  }
+});`;
+
+// ---- Choosing who answers ---------------------------------------------------
+let agents = [];
+function pick(i) {
+  for (const key of ['voice', 'tone', 'greeting', 'instructions']) $(key).value = agents[i][key];
+}
+async function loadAgents() {
+  agents = await (await fetch('/agents')).json();
+  agents.forEach((a, i) => {
+    const label = document.createElement('label'), radio = document.createElement('input');
+    const name = document.createElement('strong'), about = document.createElement('span');
+    label.className = 'person';
+    Object.assign(radio, {type: 'radio', name: 'agent', value: i, checked: i === 0});
+    radio.onchange = () => pick(i);
+    name.textContent = a.name; about.textContent = a.about;
+    label.append(radio, name, about);
+    $('people').append(label);
+  });
+  pick(0);
+  $('callBtn').disabled = false;
+}
+loadAgents().catch(() => problem('The page lost its server. Start assistant.py again, then reload.'));
+
+// ---- Call or podcast -------------------------------------------------------
+const podcastMode = () => new FormData($('setup')).get('mode') === 'podcast';
+const HOME = () => podcastMode() ? ['Caramel Podcast', 'Give them a topic, a link or a file.'] : ['Call Caramel', 'Pick who answers, then call.'];
+function showMode() {
+  const pod = podcastMode();
+  $('podSetup').hidden = !pod; $('callSetup').hidden = pod;
+  $('callBtn').textContent = pod ? 'Start podcast' : 'Call';
+  [$('title').textContent, $('status').textContent] = HOME();
+  localStorage.setItem('mode', pod ? 'podcast' : 'call');
+  fetch('/warm', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({mode: pod ? 'podcast' : 'call'})}).catch(() => {});
+}
+for (const r of document.querySelectorAll('[name=mode]')) r.onchange = () => { problem(''); showMode(); };
+if (localStorage.getItem('mode') === 'podcast') document.querySelector('[name=mode][value=podcast]').checked = true;
+showMode();
+
+// ---- The microphone ---------------------------------------------------------
+const SILENT = 'Your microphone is on but sends no sound. Press the microphone mute key on your keyboard (often an F key with a crossed-out mic and a small light), or pick another microphone.';
+const openMic = clean => navigator.mediaDevices.getUserMedia({audio: {
+  echoCancellation: clean, noiseSuppression: clean, autoGainControl: clean, channelCount: 1,
+  ...($('micPick').value && {deviceId: {exact: $('micPick').value}})}});
+function micError(err) {
+  return err.name === 'NotAllowedError' ? 'The microphone is blocked. Allow it from the icon in the address bar, then try again.'
+    : err.name === 'NotFoundError' || err.name === 'OverconstrainedError' ? 'That microphone was not found. Pick another one, then try again.'
+    : err.name === 'NotReadableError' ? 'Another app is holding the microphone. Close it, then try again.' : `Something went wrong: ${err.message}`;
+}
+async function listMics() {  // names are only visible once the microphone has been allowed
+  const mics = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.label && !['default', 'communications'].includes(d.deviceId));
+  if (!mics.length) return;
+  const want = $('micPick').value || localStorage.getItem('mic') || '';
+  $('micPick').replaceChildren(new Option('Browser default', ''), ...mics.map(d => new Option(d.label, d.deviceId)));
+  $('micPick').value = mics.some(d => d.deviceId === want) ? want : '';
+}
+$('micPick').onchange = () => { localStorage.setItem('mic', $('micPick').value); $('micSays').textContent = ''; };
+listMics().catch(() => {});
+$('testBtn').onclick = async () => {
+  let stream, ctx;
+  $('testBtn').disabled = $('callBtn').disabled = true;
+  problem('');
+  try {
+    $('micSays').textContent = 'Allow the microphone to test it';
+    stream = await openMic(false);
+    await listMics();
+    ctx = new AudioContext(); await ctx.resume();
+    const meter = new AnalyserNode(ctx, {fftSize: 2048}), a = new Float32Array(2048), bar = $('level').firstElementChild;
+    ctx.createMediaStreamSource(stream).connect(meter);
+    $('level').hidden = false;
+    $('micSays').textContent = `Say something. Listening on ${stream.getAudioTracks()[0].label}`;
+    let peak = 0;
+    for (const end = performance.now() + 5000; performance.now() < end;) {
+      await new Promise(r => setTimeout(r, 50));
+      meter.getFloatTimeDomainData(a);
+      const now = a.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+      peak = Math.max(peak, now);
+      bar.style.transform = `scaleX(${Math.min(1, Math.sqrt(now))})`;
+    }
+    $('micSays').textContent = peak < 0.002 ? SILENT
+      : peak < 0.03 ? 'Very quiet. Move closer, or raise the microphone volume in Windows sound settings.'
+      : 'Your microphone works. You can call now.';
+  } catch (err) { $('micSays').textContent = micError(err); }
+  stream?.getTracks().forEach(t => t.stop()); ctx?.close();
+  $('level').hidden = true;
+  $('testBtn').disabled = false; $('callBtn').disabled = !agents.length;
+};
+
+// ---- The call ---------------------------------------------------------------
+let line = null;
+const SAYS = {listening: 'Listening', hearing: 'Hearing you', thinking: 'Thinking', talking: 'Talking',
+  done: 'Finished. Ask them anything, or press You both decide.'};
+let state = 'idle', startedAt = 0;
+
+function setState(s) { state = s; $('status').textContent = SAYS[s] ?? s; }
+function problem(text) { $('problem').textContent = text; $('problem').hidden = !text; }
+function write(text, cls, name = 'Caramel') {
+  const last = $('log').lastElementChild;
+  if (cls === 'them' && last?.className === 'them' && last.dataset.who === name) {  // same speaker carries on
+    last.append(' ' + text);
+    return last;
+  }
+  const p = document.createElement('p'), who = document.createElement(line?.podcast && cls === 'them' ? 'strong' : 'span');
+  if (line?.podcast && cls === 'them') { who.className = 'who'; who.textContent = name; }
+  else { who.className = 'sr'; who.textContent = cls === 'you' ? 'You: ' : cls === 'cut' ? '' : `${name}: `; }
+  p.append(who, text); p.className = cls; p.dataset.who = name;
+  $('log').append(p);
+  p.scrollIntoView({block: 'nearest', behavior: reduced.matches ? 'auto' : 'smooth'});
+  return p;
+}
+
+$('setup').onsubmit = async e => {
+  e.preventDefault();
+  if (line) return;
+  problem('');
+  $('callBtn').disabled = true;
+  const me = line = {waiting: new Map(), muted: false, podcast: podcastMode()};
+  try {
+    if (me.podcast) {
+      const form = new FormData();
+      form.append('topic', $('topic').value.trim()); form.append('text', $('paste').value.trim());
+      if ($('file').files[0]) form.append('file', $('file').files[0]);
+      if (!$('topic').value.trim() && !$('paste').value.trim() && !$('file').files[0])
+        throw new Error('Type a topic, paste a link or text, or choose a file.');
+      $('status').textContent = 'Getting your source';
+      const res = await fetch('/source', {method: 'POST', body: form}), src = await res.json();
+      if (!res.ok) throw new Error(src.error);
+      me.start = {podcast: {source: src.id, length: new FormData($('setup')).get('length')}};
+      me.name = src.title;
+    } else {
+      me.start = {agent: Object.fromEntries(['voice', 'tone', 'greeting', 'instructions'].map(k => [k, $(k).value]))};
+      me.name = agents[new FormData($('setup')).get('agent')].name;
+    }
+    $('status').textContent = me.podcast ? 'Allow the microphone, so you can cut in' : 'Allow the microphone to start the call';
+    try { me.mic = await openMic(true); }
+    catch (err) { if (!me.podcast) throw err; me.note = `${micError(err)} You can type questions instead.`; }
+    listMics().catch(() => {});
+    me.micCtx = new AudioContext({sampleRate: 16000});
+    me.outCtx = new AudioContext({sampleRate: 48000, latencyHint: 0.1});
+    const url = URL.createObjectURL(new Blob([WORKLETS], {type: 'text/javascript'}));
+    await Promise.all([me.micCtx.audioWorklet.addModule(url), me.outCtx.audioWorklet.addModule(url)]);
+    URL.revokeObjectURL(url);
+    await Promise.all([me.micCtx.resume(), me.outCtx.resume()]);
+
+    const tap = new AudioWorkletNode(me.micCtx, 'mic', {numberOfOutputs: 0});
+    me.micMeter = new AnalyserNode(me.micCtx, {fftSize: 512});
+    if (me.mic) { const source = me.micCtx.createMediaStreamSource(me.mic); source.connect(tap); source.connect(me.micMeter); }
+    me.player = new AudioWorkletNode(me.outCtx, 'player', {numberOfInputs: 0, outputChannelCount: [1]});
+    me.outMeter = new AnalyserNode(me.outCtx, {fftSize: 1024});
+    me.player.connect(me.outMeter).connect(me.outCtx.destination);
+
+    const ws = me.ws = new WebSocket(`ws://${location.host}/call`);
+    ws.binaryType = 'arraybuffer';
+    const tell = data => ws.readyState === 1 && ws.send(JSON.stringify(data));
+    // Say so when it's your turn and no sound is arriving at all.
+    let silentFor = 0;
+    me.watch = setInterval(() => {
+      silentFor = state === 'listening' && me.mic && !me.muted && !me.sound ? silentFor + 1 : 0;
+      me.sound = false;
+      if (silentFor === 6) problem(SILENT);
+    }, 1000);
+    tap.port.onmessage = ({data}) => {
+      if (data.some(x => Math.abs(x) > 60)) me.sound = true;
+      if (ws.readyState === 1) ws.send(me.muted ? new Int16Array(512) : data);
+    };
+    me.player.port.onmessage = ({data}) => {
+      if (data.id !== undefined) {  // this sentence has just started playing
+        if (!me.waiting.has(data.id)) return;
+        setState('talking');
+        const [said, who] = me.waiting.get(data.id);
+        write(said, 'them', who);
+        me.waiting.delete(data.id);
+        tell({type: 'spoken', id: data.id});
+      } else if (data.gap) tell({type: 'gap'});
+      else tell({type: 'finished', reply: data.reply});
+    };
+    ws.onopen = () => {
+      tell({type: 'start', ...me.start});
+      $('log').replaceChildren();
+      $('title').textContent = me.name;
+      $('setup').hidden = true; $('incall').hidden = false;
+      $('decideBtn').hidden = $('askForm').hidden = !me.podcast;
+      $('muteBtn').hidden = !me.mic;
+      if (me.note) problem(me.note);
+      $('endBtn').focus();
+      startedAt = Date.now();
+      setState(me.podcast ? 'Starting' : 'Ringing');
+    };
+    ws.onmessage = ({data}) => {
+      if (data instanceof ArrayBuffer) {
+        const pcm = new Int16Array(data), f = new Float32Array(pcm.length);
+        for (let i = 0; i < f.length; i++) f[i] = pcm[i] / 32768;
+        me.player.port.postMessage(f, [f.buffer]);
+        return;
+      }
+      const m = JSON.parse(data);
+      if (m.type === 'state') { setState(m.state); if (m.state === 'hearing') problem(''); }
+      else if (m.type === 'user') { problem(''); write(m.text, 'you'); }
+      else if (m.type === 'say') { me.waiting.set(m.id, [m.text, m.who]); me.player.port.postMessage({id: m.id}); }
+      else if (m.type === 'title') $('title').textContent = m.text;
+      else if (m.type === 'saved') write(`Saved to ${m.path}.wav and .md`, 'cut');
+      else if (m.type === 'end') me.player.port.postMessage({reply: m.reply});
+      else if (m.type === 'stop') {
+        me.player.port.postMessage('stop');
+        me.waiting.clear();
+        write('You cut in', 'cut');
+      }
+      else if (m.type === 'error') problem(m.text);
+      else if (m.type === 'busy') me.why = 'Another tab is already using Caramel. Close it there first.';
+    };
+    ws.onclose = () => hangUp(me.why ?? (me.ended ? '' : 'The connection dropped. Check that assistant.py is still running.'));
+    if (me.mic) me.mic.getAudioTracks()[0].onended = () => hangUp('The microphone was disconnected.');
+  } catch (err) {
+    hangUp(err instanceof DOMException ? micError(err) : err.message);
+  }
+};
+
+function hangUp(why = '') {
+  const me = line;
+  if (!me) return;
+  line = null; me.ended = true;
+  clearInterval(me.watch);
+  me.ws?.close();
+  me.mic?.getTracks().forEach(t => { t.onended = null; t.stop(); });
+  me.micCtx?.close(); me.outCtx?.close();
+  $('setup').hidden = false; $('incall').hidden = true;
+  $('muteBtn').setAttribute('aria-pressed', 'false'); $('muteBtn').textContent = 'Mute me';
+  $('callBtn').disabled = false;
+  $('muteBtn').hidden = false;
+  const s = Math.round((Date.now() - startedAt) / 1000), [title, hint] = HOME();
+  $('title').textContent = title;
+  setState(startedAt ? `${me.podcast ? 'Podcast' : 'Call'} ended after ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : hint);
+  state = 'idle'; startedAt = 0;
+  problem(why);
+  $('callBtn').focus();
+}
+$('endBtn').onclick = () => hangUp();
+const ask = text => line?.ws?.readyState === 1 && line.ws.send(JSON.stringify({type: 'ask', text}));
+$('decideBtn').onclick = () => ask('You both decide.');
+$('askForm').onsubmit = e => {
+  e.preventDefault();
+  if ($('askText').value.trim()) ask($('askText').value.trim());
+  $('askText').value = '';
+};
+$('muteBtn').onclick = () => {
+  line.muted = !line.muted;
+  $('muteBtn').setAttribute('aria-pressed', line.muted);
+  $('muteBtn').textContent = line.muted ? 'Unmute me' : 'Mute me';
+};
+
+// ---- The strand: a pulled rope of caramel that moves with whoever is talking --
+const canvas = $('strand'), g = canvas.getContext('2d');
+let level = 0, phase = 0, previous = 0;
+function loudness(meter) {
+  if (!meter) return 0;
+  const a = new Float32Array(meter.fftSize);
+  meter.getFloatTimeDomainData(a);
+  return Math.min(1, Math.sqrt(a.reduce((t, x) => t + x * x, 0) / a.length) * 5);
+}
+function draw(now) {
+  const dt = Math.min(0.05, (now - previous) / 1000); previous = now;
+  const w = canvas.clientWidth, h = canvas.clientHeight, r = devicePixelRatio;
+  if (canvas.width !== Math.round(w * r) || canvas.height !== Math.round(h * r)) { canvas.width = w * r; canvas.height = h * r; }
+  const target = state === 'talking' ? loudness(line?.outMeter) : line?.muted ? 0 : loudness(line?.micMeter);
+  level += (target - level) * Math.min(1, dt * (target > level ? 18 : 5));  // quick to stretch, slow to settle
+  if (!reduced.matches) phase += dt * (state === 'thinking' ? 3.2 : 0.8 + level * 4);
+  g.setTransform(r, 0, 0, r, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const calm = line ? 0.1 : 0.16;
+  const y = t => h / 2 + Math.sin(Math.PI * t) * h * (calm + level * 0.3)
+    * (Math.sin(t * 7 + phase * 1.3) * 0.65 + Math.sin(t * 15 - phase * 2.1) * 0.35);
+  const thick = t => h * (0.085 + level * 0.05) * (1 + 0.45 * Math.sin(t * 11 - phase));
+  const edge = (f, color) => {
+    g.beginPath();
+    for (let x = -8; x <= w + 8; x += 6) g.lineTo(x, y(x / w) - thick(x / w) * f[0]);
+    for (let x = w + 8; x >= -8; x -= 6) g.lineTo(x, y(x / w) + thick(x / w) * f[1]);
+    g.fillStyle = color; g.fill();
+  };
+  edge([1, 1], '#431407');
+  edge([0.78, 0.35], '#8a3a0d');
+  edge([0.62, -0.38], '#f6c877');
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

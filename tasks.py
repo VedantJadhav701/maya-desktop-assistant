@@ -35,6 +35,11 @@ SNOOZE = re.compile(r"\b(snooze|later|remind me again|again in)\b")
 DONE = re.compile(r"^(?:ok(?:ay)?|got it|done|thanks?|thank you|cool|alright|all right|i did|i'm on it)\b")
 
 
+# What Whisper tends to write when it hears only noise.
+PHANTOMS = {"thank you", "thanks", "thank you very much", "thanks for watching", "thank you for watching", "you",
+            "bye", "i'm sorry", "so", "okay", "oh", "hmm"}
+
+
 def clean(text: str) -> str:
     text = text.lower().replace("\u2019", "'").replace("a.m.", "am").replace("p.m.", "pm")
     text = re.sub(r"\b([ap])\.?\s?m\b\.?", r"\1m", text)
@@ -61,7 +66,8 @@ def understand(text: str) -> dict:
         if re.search(r"\b(cancel|delete|remove|clear|stop|forget|turn off|get rid of)\b", t):
             return {"do": "cancel", "text": t}
         if not re.search(r"\b(remind me|set|create|add|make|start|put|keep|schedule|give me|need|want)\b", t) or \
-                re.search(r"\b(what|which|list|show|any|how many|do i have|left)\b", t):
+                re.search(r"\b(what|which|list|show|any|how many|do i have|left)\b", t) or \
+                re.match(r"(?:have|did|has) you (?:set|made|added|created|put)\b", t):
             return {"do": "list"}
         return {"do": "remind", "text": t}
     if re.search(r"\b(?:i|we) (?:can |will |'ll |am going to |'ve got |have got )?(?:have|got) (?:an?|another|one|1|my) "
@@ -104,6 +110,8 @@ def understand(text: str) -> dict:
         name = re.sub(r"^(?:the|my|a|an)\s+", "", m[2])
         name = re.sub(r"\s+(?:for me|please|now|right now|real quick|app|application|program|window)$", "", name)
         name = re.sub(r"\s+(?:for me|please|now|app|application)$", "", name).strip(" .,!?")
+        if re.fullmatch(r"(?:it|that|this|them|this one|that one)", name):
+            return {"do": "chat"}  # "open it": about something just said or shown, left to the conversation
         return {"do": "open", "name": name,
                 "sure": sure and m[1] in ("open", "launch", "fire up", "pull up", "bring up")}
     return {"do": "chat"}
@@ -402,7 +410,34 @@ def plan_reminder(text: str, now: datetime, same_day_as: datetime = None) -> dic
     t = yours(t.strip(" ,.!?"))
     if t and not link:
         link = "about" if re.match(r"(the|your|a|an|our|this|that)\b", t) else "to"
-    return {"due": due, "task": t, "link": link, "timer": timer and not t, "also_task": also_task}
+    return {"due": due, "task": t, "link": link, "timer": timer and not t, "also_task": also_task, "said": text}
+
+
+TIME_SAID = re.compile(r"\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)\b|\b(?:at|by) \d{1,2}(?:[:.]\d{2})?\b|\b\d{1,2}:\d{2}\b")
+
+
+def unsure(plan: dict, now: datetime) -> str:
+    """Why this reminder should be read back before it's saved, or "" if it's clear. A wrong alarm is worse
+    than one extra question: "Just to check: wake up, at seven in the morning. Shall I set it?"."""
+    said = digits(clean(plan.get("said") or ""))
+    task = plan.get("task") or ""
+    if re.search(r"\btomorrow\b", said) and now.hour < 4:
+        return "late"  # "tomorrow" after midnight: the day after you wake up, or the day after that?
+    if len({m[0].replace(".", ":") for m in TIME_SAID.finditer(said)}) > 1:
+        return "times"  # two times in one breath: "at 6:30 but make it 7"
+    if len(task.split()) > 8:
+        return "long"  # a long label is often a whole sentence that wasn't meant for the reminder
+    if re.search(r"\d|\b(?:am|pm|o'clock|alarm|reminder|remind)\b", task):
+        return "leftover"  # a time or a request left in the label: something wasn't understood
+    return ""
+
+
+def is_noise(text: str, seconds: float) -> bool:
+    """What Whisper writes when it hears only noise: "Thank you.", or "Thank you. Thank you. Thank you."."""
+    parts = {clean(p) for p in re.split(r"[.!?,]+", text) if p.strip()}
+    if not parts or not parts <= PHANTOMS:
+        return bool(re.search(r"enjoyed this video|thanks for watching|like and subscribe", text, re.I))
+    return seconds < 2.5 or (len(parts) == 1 and len(text) > 12)
 
 
 def describe(r: dict) -> str:
@@ -739,6 +774,10 @@ LEADS = re.compile(r"^(?:and |so |also |okay |like |such as |(?:the )?(?:first|s
 def todo_request(t: str, original: str = ""):
     """Task-list requests: add one, start dictating several, list, cross off, or clear."""
     has_list = re.search(r"\b" + LIST + r"\b", t)
+    if m := re.match(r"(?:please )?(?:remove|delete|take|cross|scratch) (.+?) (?:off|out of|from) (?:my |the )?(?:" + LIST +
+                     r"|list)\b", t):
+        if not re.fullmatch(r"(?:all|everything|every ?thing|all of (?:them|it)|all (?:the )?(?:tasks|items|things))", m[1]):
+            return {"do": "todo_done", "text": m[1]}  # "remove buy milk from my tasks": that one task, never all
     if has_list and re.search(r"\b(clear|delete|remove|erase|empty|wipe)\b", t) and \
             re.search(r"\b(all|every|whole|entire|my|the)\b", t) and not re.search(r"\b(?:to|about|called)\b", t):
         return {"do": "todo_clear"}
@@ -766,7 +805,9 @@ def todo_request(t: str, original: str = ""):
                     r"\b(?:put|write down|note down|jot down|write|note) (.+?) (?:on|in|to) (?:my |the )?(?:" + LIST +
                     r"|list)\b",
                     r"\b(?:add|new|save|note|create|make) (?:a |another |one more )?(?:task|to-?do)(?: to| that| for| about|:)?\s+(.+)$",
-                    r"^(?:remember|don't let me forget|do not let me forget) to (.+)$"):
+                    r"^(?:remember|don't let me forget|do not let me forget) to (.+)$",
+                    r"^(?:and )?(?:one more|another one)(?: (?:you can|can you|please))? add(?: that)? (.+?)"
+                    r"(?:,? so (?:that )?you can (?:add|put) (?:it )?(?:in|to) (?:my |the )?(?:tasks?|list))?$"):
         if m := re.search(pattern, t):
             item = clean_task(m[1], original)
             if item:
@@ -776,7 +817,8 @@ def todo_request(t: str, original: str = ""):
         return {"do": "todo_dictate"}
     if m := re.match(r"^(?:i(?:'ve| have)? (?:just )?(?:finished|completed|done|did)|i'm (?:done|finished) with|"
                      r"(?:done|finished) with|mark|cross off|tick off|check off|scratch|remove|delete)\b\s*(.*)$", t):
-        return {"do": "todo_done", "text": m[1]}
+        if not re.fullmatch(r"(?:that|it|this|them|those|these)?", m[1]):  # "scratch that" undoes, it names no task
+            return {"do": "todo_done", "text": m[1]}
     return None
 
 
@@ -1016,6 +1058,8 @@ def computer_request(t: str, original: str = ""):
     if m := re.fullmatch(r"(click|tap|hit|press|push|select|choose) (?:on )?(?:the )?(.+?)"
                          r"(?: button| link| tab| option| menu| item| box| icon)?", core):
         m = [m[0], m[2], m[1]]
+        if re.search(r",|\bthen\b|\band (?:press|type|copy|paste|make|click|open|send)\b", m[1]):
+            return None  # "press end, then type see you soon": several steps, not one button
         if m[1] not in KEY_NAMES or m[2] in ("click", "tap"):  # "press delete" is the key, "click delete" the button
             what = re.sub(r"^(?:click|tap|hit|press|push|select|choose) (?:on )?", "", core)
             return {"do": "click", "name": m[1], "what": what}

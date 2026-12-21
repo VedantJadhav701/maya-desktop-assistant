@@ -43,9 +43,7 @@ UNFINISHED = re.compile(r"\b(?:and|then|to|the|a|an|with|in|on|for|of|my|this|th
 HISTORY_IDLE = 600  # after 10 quiet minutes, small talk starts fresh
 SLEPT = timedelta(minutes=3)  # a longer gap in the clock means the laptop slept; shorter naps get no hello
 VOICED_FRAMES = 8  # at least a quarter second of voice, so a click or a cough isn't a request
-# What Whisper tends to write when it hears only noise.
-PHANTOMS = {"thank you", "thanks", "thank you very much", "thanks for watching", "thank you for watching", "you",
-            "bye", "i'm sorry", "so", "okay", "oh", "hmm"}
+from tasks import PHANTOMS  # what Whisper writes when it hears only noise
 EXAMPLES = ("Say \u201copen Notepad\u201d, \u201cnew tab\u201d, \u201cstart typing\u201d, "
             "\u201csummarize this\u201d, \u201cclick send\u201d, or ask me something.")
 
@@ -238,6 +236,7 @@ class Brain:
         self.loop = self.session = self.app = None
         self.ready, self.state = False, "loading"
         self.pending = None  # a reminder that is waiting for its time
+        self.check_reminder = None  # (when, plan): a reminder read back to you, waiting for yes, no or a new time
         self.last_todo_add = 0.0  # when you last added a task: "and the second one is..." follows it
         self.fired, self.fired_at = None, 0.0  # the last reminder that went off, for "snooze"
         self.history, self.talked = [], 0.0
@@ -477,9 +476,7 @@ class Brain:
                     self.loop.run_in_executor(None, self.voicelog.add, audio, raw, text, took)
                 if fixed:
                     print(f"Fixed words: {fixed}", flush=True)
-                parts = {self.tasks.clean(p) for p in re.split(r"[.!?,]+", text) if p.strip()}
-                if (parts and parts <= PHANTOMS and (len(parts) == 1 and len(text) > 12 or len(audio) < 2.5 * 16000)) or \
-                        re.search(r"enjoyed this video|thanks for watching|like and subscribe", text, re.I):
+                if self.tasks.is_noise(text, len(audio) / 16000):
                     text = ""
                 if not re.search(r"\w", text):
                     noises += 1
@@ -658,6 +655,18 @@ class Brain:
                 plan["text"] = re.sub(r"^(?:say|tell (?:him|her|them)|write|that)\s+(?:that\s+)?", "", text.strip(),
                                       flags=re.I).rstrip(".")
             return await self.wa_send(plan)
+        if self.check_reminder and time.time() - self.check_reminder[0] < 120:
+            plan, self.check_reminder = self.check_reminder[1], None
+            due, _ = tasks.when(tasks.digits(t), datetime.now())
+            if due and not re.match(r"(?:yes|yeah|yep|sure|ok(?:ay)?|right|correct)\b", t):
+                plan["due"] = due  # "no, at 7", "make it Wednesday at 10:30"
+                return await self.confirm(plan)
+            if re.match(r"(?:yes|yeah|yep|sure|ok(?:ay)?|right|correct|that's right|exactly|perfect|set it|do it|please)\b",
+                        t) and not re.search(r"\b(?:no|don't|do not|not|wrong|wait)\b", t):
+                return await self.confirm(plan)
+            if re.match(r"(?:no|nope|wrong|not|don't|do not|cancel|wait|never ?mind)\b", t):
+                self.pending = plan  # keep what it's about, ask again for when
+                return await self.speak("Okay. When should it be? Say the day and the time.")
         if self.agent_hold and time.time() - self.agent_hold[0] < 90 and not busy:
             held, self.agent_hold = self.agent_hold, None
             if re.match(r"(?:yes|yeah|yep|sure|ok(?:ay)?|go ahead|do it|send it|please|continue|carry on)\b", t) and \
@@ -698,7 +707,7 @@ class Brain:
             due, _ = tasks.when(tasks.digits(t), now)
             plan, self.pending = self.pending, None
             if due:
-                plan["due"] = due
+                plan["due"], plan["_checked"] = due, True  # you just said the time: no need to read it back
                 return await self.confirm(plan)
             asked = plan.get("_asked", 0)
             if asked < 2 and len(t.split()) <= 6 and tasks.understand(text)["do"] == "chat":
@@ -735,7 +744,7 @@ class Brain:
                 return await self.speak(f"I couldn't find {intent['name']} on this computer.")
         elif intent["do"] == "remind":
             recent = self.last_reminder if self.last_reminder and time.time() - self.last_reminder[0] < 180 else None
-            plan = tasks.plan_reminder(text, now, recent[1] if recent and re.match(r"(?:and |so )?also\b|and\b",
+            plan = tasks.plan_reminder(intent.get("text") or text, now, recent[1] if recent and re.match(r"(?:and |so )?also\b|and\b",
                                                                                   t) else None)
             plan["task"] = re.sub(r",?\s*(?:so (?:that )?)?when (?:you|i) (?:open|start|turn on) (?:your|my) "
                                   r"(?:laptop|computer|pc)\b.*$", "", plan["task"]).strip(" ,.")
@@ -928,6 +937,15 @@ class Brain:
 
     async def confirm(self, plan: dict):
         tasks, now = self.tasks, datetime.now()
+        if not plan.get("_checked") and (why := tasks.unsure(plan, now)):
+            print(f"Reading back a reminder ({why}): {plan['task']!r} at {plan['due']}", flush=True)
+            plan["_checked"] = True
+            self.check_reminder = (time.time(), plan)
+            what = "a reminder " + tasks.describe(plan) if plan["task"] else "an alarm"
+            when, shown = tasks.say_when(plan["due"], now), tasks.show_when(plan["due"], now)
+            day = f", that's {plan['due'].strftime('%A')}" if why == "late" else ""
+            return await self.speak(f"Just to check: {what}, {when}{day}. Shall I set it?",
+                                    show=f"{what[:1].upper()}{what[1:]}, {shown}{day}?\nSay yes, no, or a new time.")
         moved = []
         if re.search(r"\bwake (?:you )?up\b", plan.get("task") or ""):  # one wake-up a day: a new time moves it
             moved = [r for r in self.reminders.upcoming() if re.search(r"\bwake\b", r["task"] or "")
@@ -949,7 +967,7 @@ class Brain:
         self.post("mood", "happy")
         if moved:
             before = tasks.clock_words(datetime.fromisoformat(moved[0]["due"]))
-            await self.speak(f"Okay, I moved your wake-up from {before} to {when}.",
+            await self.speak(f"Okay, I moved your wake-up from {before} to {tasks.clock_words(plan['due'])}.",
                              show=f"Wake-up moved to {shown}.")
         elif what:
             await self.speak(f"Okay, I'll remind you {what} {when}.",

@@ -46,14 +46,21 @@ def understand(text: str) -> dict:
     t = clean(text)
     if a := agent_request(t):
         return a
+    if y := youtube_request(t):
+        return y
     if c := companion_request(t, text):
         return c
     if re.fullmatch(r"remind me (?:of |about )?(?:my|the|all my|all the) (?:pending )?" + LIST, t):
         return {"do": "todo_list"}
+    if (m := re.search(r"\bwake me(?: up)?\b(.*)", t)) and not re.search(r"\b(?:cancel|delete|remove|stop|turn off)\b", t):
+        rest = re.sub(r"\b(?:please|alarm)\b", " ", m[1]).strip(" ,.")
+        if not re.search(r"\b(?:am|pm|a\.m|p\.m|evening|night|afternoon|noon)\b", rest):
+            rest = re.sub(r"\b(at \d{1,2}(?:[:.]\d{2})?)\b", r"\1 am", rest)  # waking up is in the morning
+        return {"do": "remind", "text": f"remind me {rest} to wake up".replace("  ", " ")}  # "wake me up at 6:30"
     if re.search(r"\b(remind|reminders?|timers?|alarms?)\b", t):
         if re.search(r"\b(cancel|delete|remove|clear|stop|forget|turn off|get rid of)\b", t):
             return {"do": "cancel", "text": t}
-        if not re.search(r"\b(remind me|set|create|add|make|start)\b", t) or \
+        if not re.search(r"\b(remind me|set|create|add|make|start|put|keep|schedule|give me|need|want)\b", t) or \
                 re.search(r"\b(what|which|list|show|any|how many|do i have|left)\b", t):
             return {"do": "list"}
         return {"do": "remind", "text": t}
@@ -327,7 +334,7 @@ def show_when(due: datetime, now: datetime) -> str:
 
 YOURS = {"me": "you", "my": "your", "mine": "yours", "myself": "yourself", "i": "you", "i'm": "you're",
          "i've": "you've", "i'll": "you'll", "am": "are", "we": "we", "our": "our"}
-LEAD = re.compile(r"^.*?\b(?:remind me|(?:set|create|add|make|start)(?: me| up)?(?: a| an| the)?(?: new)?"
+LEAD = re.compile(r"^.*?\b(?:remind me|(?:set|create|add|make|start|put|keep|schedule)(?: me| up)?(?: a| an| the)?(?: new)?"
                   r"(?: quick)? (?:reminder|timer|alarm))\b")
 
 
@@ -348,6 +355,7 @@ def plan_reminder(text: str, now: datetime) -> dict:
     t = re.sub(r"\b(please|thanks|thank you)\b", "", t)
     t = re.sub(r"\s+", " ", t).strip(" ,.!?")
     t = re.sub(r"\s+(?:at|in|on|by|for|from now)$", "", t)
+    t = re.sub(r"^(?:at|in|on|by|for|from now)$", "", t)  # "set an alarm for 6:30": no task, just the alarm
     link = ""
     if m := re.match(r"(to|that|about|of|for|so that|so)\s+", t):
         link, t = {"of": "about", "for": "about", "so that": "that", "so": "that"}.get(m[1], m[1]), t[m.end():]
@@ -1458,7 +1466,7 @@ def activity_request(t: str):
 
 # ---- Your companion: save for later, watching, what you saw, WhatsApp, what Maya knows about you ----------
 
-LEAD = r"^(?:(?:so|okay|ok|hey|maya|please|now|and|um|uh|can you|could you|will you|would you|just|i want you to)[, ]+)*"
+CORE_LEAD = r"^(?:(?:so|okay|ok|hey|maya|please|now|and|um|uh|can you|could you|will you|would you|just|i want you to)[, ]+)*"
 HERE = r"(?:this|that|it|this page|this tab|this chat|this message|this error|this one|this email|this video|" \
        r"this article|this window|this screen|what i'm (?:doing|looking at|reading|watching|working on))"
 SKIP_WORDS = r"(?:my screen|the screen|me|anything|anymore|now)"
@@ -1496,9 +1504,32 @@ AGENT_START = (r"(?:agent(?: mode)?|autopilot|(?:start |use |switch to |go into 
 AGENT_END = r"(?:,? (?:on your own|by yourself|yourself|using (?:the )?mouse(?: and keyboard)?|in agent mode))"
 
 
+GENERIC_PLAY = r"(?:a |some |any |the |me )*(?:song|songs|music|something|video|videos|a video|anything|good songs?)"
+
+
+def youtube_request(t: str):
+    """"play Arijit Singh on YouTube", "open YouTube and play lofi", "play the song Kesariya"."""
+    core = re.sub(CORE_LEAD, "", t).strip(" .,!?")
+    m = re.fullmatch(r"(?:(?:open|go to) youtube,?(?: and| then)? |on youtube,? )?(?:play|put on|start playing|search and "
+                     r"play) (?:me )?(.+?)(?: (?:on|in|from|using) youtube)?", core)
+    if not m:
+        return None
+    what = m[1].strip(" ,.")
+    if "youtube" not in core and not re.search(r"\b(?:song|songs|video|track|by|album|playlist|lofi|lo-fi|bhajan|"
+                                                 r"podcast|trailer|music video)\b", what):
+        return None  # "play" alone, "play music": the media keys
+    if re.fullmatch(r"(?:it|this|that|the next one|next|previous)", what) or \
+            re.match(r"(?:the )?(?:next|previous|last) (?:song|track|video|one)$", what):
+        return None
+    if re.fullmatch(GENERIC_PLAY, what):
+        what = ""
+    what = re.sub(r"^(?:the |a )?(?:song|video|track) ", "", what)
+    return {"do": "youtube", "query": what}
+
+
 def agent_request(t: str):
     """Agent mode: "agent, search YouTube for lofi music", "take over and ...", "... on your own"."""
-    core = re.sub(LEAD, "", t).strip(" .,!?")
+    core = re.sub(CORE_LEAD, "", t).strip(" .,!?")
     if (m := re.fullmatch(AGENT_START + r"(?:,|:| and| to| then)? (.{4,})", core)) and \
             not re.fullmatch(r"(?:do|handle|finish) (?:it|this|that)(?: for me)?", m[1].strip(" ,.")):
         return {"do": "agent", "goal": m[1].strip(" ,.")}
@@ -1509,7 +1540,7 @@ def agent_request(t: str):
 
 
 def companion_request(t: str, original: str = ""):
-    core = re.sub(LEAD, "", t).strip(" .,!?")
+    core = re.sub(CORE_LEAD, "", t).strip(" .,!?")
     # Saving what's in front of you
     if m := re.fullmatch(r"remind me (?:about|of|to (?:look at|read|check|finish|reply to|come back to|go back to)) "
                          + HERE + r"(?: again)? ?(.*)", core):

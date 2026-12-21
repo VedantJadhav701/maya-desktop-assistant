@@ -470,7 +470,9 @@ class Brain:
                 if self.tasks.BYE.match(self.tasks.clean(text)) and not self.dictating and not self.typing:
                     self.post("reply", "Okay.", True)
                     break
+                started = time.monotonic()
                 await self.handle(text)
+                print(f"Handled in {time.monotonic() - started:.1f}s", flush=True)
                 follow = True
                 if self.stop_after:
                     break
@@ -620,6 +622,8 @@ class Brain:
                 plan["due"] = due
                 return await self.confirm(plan)
         intent = tasks.understand(text)
+        print(f"Understood: {intent['do']}" + (f" {intent.get('name') or intent.get('query') or intent.get('goal') or ''}"
+                                               if intent["do"] != "chat" else ""), flush=True)
         if intent["do"] == "open":
             found = await self.loop.run_in_executor(None, self.apps.find, intent["name"])
             if found:
@@ -708,7 +712,7 @@ class Brain:
         elif intent["do"] in ("notes_start", "notes_stop", "notes_read"):
             return await getattr(self, intent["do"])(intent)
         elif intent["do"] in ("save_later", "saved_list", "saved_open", "saved_remove", "watch", "whatsapp",
-                              "whatsapp_chat", "recall_seen", "recall_at", "about_me", "agent"):
+                              "whatsapp_chat", "recall_seen", "recall_at", "about_me", "agent", "youtube"):
             return await getattr(self, {"whatsapp": "whatsapp_check", "watch": "watch_mode"}.get(intent["do"], intent["do"]))(intent)
         elif intent["do"] == "activity":
             said, shown = self.activity_mod.report(self.activity, intent["day"], intent["what"], intent["week"])
@@ -1454,6 +1458,31 @@ class Brain:
                 return True
             await asyncio.sleep(0.15)
         return False
+
+    async def youtube(self, intent: dict):
+        """Find the top YouTube video for what you asked, and open it playing."""
+        from urllib.parse import quote_plus
+        query = intent["query"] or "popular songs"
+        self.post("reply", f"Finding {query} on YouTube\u2026", True)
+        search = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
+        url = search
+        try:
+            async with self.http.get(search, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en",
+                                              "Accept-Encoding": "gzip, deflate"},
+                                     timeout=aiohttp.ClientTimeout(total=8)) as res:
+                page = await res.text()
+            if m := re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})"', page) or \
+                    re.search(r'"videoId":"([\w-]{11})"', page):
+                url = f"https://www.youtube.com/watch?v={m[1]}"
+        except Exception as exc:
+            print(f"YouTube search: {exc!r}", flush=True)
+        await self.loop.run_in_executor(None, self.computer.open_url, url)
+        print(f"YouTube: {query!r} -> {url}", flush=True)
+        self.post("mood", "happy")
+        if url == search:
+            return await self.speak(f"I've opened YouTube's results for {query}.")
+        return await self.speak(f"Playing {query} on YouTube." if intent["query"] else "Playing some popular songs "
+                                "on YouTube.")
 
     # Agent mode ----------------------------------------------------------------------------------
 

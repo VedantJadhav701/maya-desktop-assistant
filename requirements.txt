@@ -1,7 +1,38 @@
-mlx==0.32.5
-tokenizers==0.22.2
-numpy==2.2.6
-scipy==1.15.3
-soundfile==0.13.1
-pyloudnorm==0.2.0
-huggingface-hub==0.36.2
+# Install PyTorch with CUDA first, from https://pytorch.org (Maya was built on torch 2.5.1 + CUDA 12.1).
+# Then: pip install -r requirements.txt
+
+# Voice (Caramel-2 text to speech, Whisper speech to text)
+tokenizers>=0.22
+safetensors>=0.4
+huggingface-hub>=0.36
+numpy>=2.2
+scipy>=1.15
+soundfile>=0.13
+pyloudnorm>=0.2
+sounddevice>=0.5
+PyAudioWPatch>=0.2.12      # what the computer plays, for meeting notes
+faster-whisper>=1.2
+onnxruntime>=1.20          # voice activity detection
+
+# Talking to Ollama and the web
+aiohttp>=3.9
+beautifulsoup4>=4.12
+num2words>=0.5
+
+# Windows control and reading
+pywin32>=306
+uiautomation>=2.0
+pycaw>=20240210
+psutil>=5.9
+pillow>=10.0
+winrt-runtime>=2.0
+winrt-Windows.Foundation>=2.0
+winrt-Windows.Foundation.Collections>=2.0
+winrt-Windows.Globalization>=2.0
+winrt-Windows.Graphics.Imaging>=2.0
+winrt-Windows.Media.Ocr>=2.0
+winrt-Windows.Storage.Streams>=2.0
+
+# Finding and reading your files
+python-docx>=1.1
+PyMuPDF>=1.24

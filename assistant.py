@@ -9,6 +9,7 @@ import asyncio
 import ctypes
 import importlib.util
 import json
+import os
 import re
 import sys
 import threading
@@ -24,6 +25,7 @@ import onnxruntime
 import torch
 from aiohttp import web
 from faster_whisper import WhisperModel
+EARS = os.environ.get("MAYA_EARS", "large-v3-turbo")  # the speech-to-text model
 from num2words import num2words
 
 from caramel import SAMPLE_RATE, STYLES, VOICES, CaramelEngine
@@ -147,9 +149,21 @@ class Models:
 
     def _load(self):
         self.voice = CaramelEngine()
+        self.whisper = None
         if torch.cuda.is_available():
-            self.whisper = WhisperModel("small.en", device="cuda", compute_type="int8_float16")
-        else:
+            # large-v3-turbo hears Indian English and command words far better than small.en (73 vs 67 key
+            # words on an en-IN test), for ~0.4 s more per sentence. If the GPU is too full, small.en.
+            for name in (EARS, "small.en"):
+                try:
+                    self.whisper = WhisperModel(name, device="cuda", compute_type="int8_float16")
+                    self.whisper.transcribe(np.zeros(MIC_RATE, dtype=np.float32), language="en")
+                    print(f"Ears: {name}", flush=True)
+                    break
+                except Exception as exc:
+                    print(f"Ears: {name} didn't load ({exc!r})", flush=True)
+                    self.whisper = None
+                    torch.cuda.empty_cache()
+        if self.whisper is None:
             self.whisper = WhisperModel("small.en", device="cpu", compute_type="int8")
         for _ in self.voice.stream("Just warming up.", steps=STEPS):
             pass

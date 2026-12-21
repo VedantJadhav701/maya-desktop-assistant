@@ -1,514 +1,319 @@
-"""Caramel-2's local web page."""
+"""Answers from the web: search, read the top pages, and the weather.
 
-import argparse
-import json
-import sys
-import time
-from concurrent.futures import ThreadPoolExecutor
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from urllib.parse import unquote
-
-import soundfile as sf
-
-from caramel import OUT_DIR, VOICES, CaramelEngine
-
-MAX_REQUEST_BYTES = 1_000_000
-
-HTML = r"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Caramel-2</title>
-<style>
-  :root {
-    --serif: "Linux Libertine", Georgia, Times, "Source Serif Pro", serif;
-    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    --mono: Menlo, Consolas, "Liberation Mono", monospace;
-    --bg: #ffffff;
-    --fg: #202122;
-    --muted: #54595d;
-    --rule: #a2a9b1;
-    --border: #c8ccd1;
-    --surface: #f8f9fa;
-    --surface-2: #eaecf0;
-    --link: #0645ad;
-    --link-visited: #0b0080;
-    --err: #ba0000;
-  }
-  [data-theme="dark"] {
-    --bg: #101418;
-    --fg: #eaecf0;
-    --muted: #a2a9b1;
-    --rule: #54595d;
-    --border: #404244;
-    --surface: #202122;
-    --surface-2: #27292d;
-    --link: #88a3e8;
-    --link-visited: #a799cd;
-    --err: #fd7865;
-  }
-  * { box-sizing: border-box; }
-  html, body {
-    margin: 0;
-    padding: 0;
-    background: var(--bg);
-    color: var(--fg);
-    font-family: var(--sans);
-    font-size: 15px;
-    line-height: 1.6;
-  }
-  main {
-    max-width: 740px;
-    margin: 0 auto;
-    padding: 36px 24px 72px;
-  }
-  .top {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    border-bottom: 1px solid var(--rule);
-    padding-bottom: 0.15em;
-    margin-bottom: 0.35em;
-  }
-  h1, h2 {
-    font-family: var(--serif);
-    font-weight: 400;
-    color: var(--fg);
-    line-height: 1.3;
-    margin: 0;
-  }
-  h1 { font-size: 1.85em; }
-  h2 {
-    font-size: 1.4em;
-    margin-top: 1.6em;
-    margin-bottom: 0.5em;
-    padding-bottom: 0.12em;
-    border-bottom: 1px solid var(--rule);
-  }
-  .subtitle {
-    color: var(--muted);
-    font-size: 13px;
-    margin: 0 0 1.4em;
-  }
-  a, .link-btn {
-    color: var(--link);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    background: none;
-    border: 0;
-    padding: 0;
-    font: inherit;
-    cursor: pointer;
-  }
-  a:visited { color: var(--link-visited); }
-  .theme-toggle { font-size: 13px; color: var(--muted); text-decoration: underline; }
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 16px;
-    margin: 0.75em 0;
-    font-size: 14px;
-  }
-  .row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-  input[type="radio"] { accent-color: var(--fg); margin: 0; }
-  textarea {
-    width: 100%;
-    min-height: 120px;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: 0;
-    background: var(--bg);
-    color: var(--fg);
-    font-family: var(--sans);
-    font-size: 15px;
-    line-height: 1.55;
-    resize: vertical;
-  }
-  textarea:focus, input[type="number"]:focus {
-    outline: 1px solid var(--fg);
-    border-color: var(--fg);
-  }
-  input[type="number"], select {
-    padding: 3px 6px;
-    border: 1px solid var(--border);
-    border-radius: 0;
-    background: var(--bg);
-    color: var(--fg);
-    font-family: var(--sans);
-    font-size: 13px;
-  }
-  input[type="number"] { width: 82px; font-family: var(--mono); }
-  .tools {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin: 0.5em 0 1em;
-    font-size: 13px;
-    color: var(--muted);
-  }
-  .tools-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-  .sep { color: var(--border); }
-  details { margin: 0.4em 0 0.8em; font-size: 13px; color: var(--muted); }
-  summary { cursor: pointer; user-select: none; color: var(--link); text-decoration: underline; text-underline-offset: 2px; display: inline; }
-  .adv { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 0.6em; color: var(--fg); }
-  code {
-    font-family: var(--mono);
-    font-size: 0.88em;
-    background: var(--surface);
-    border: 1px solid var(--surface-2);
-    padding: 1px 4px;
-  }
-  button.primary {
-    background: var(--surface);
-    color: var(--fg);
-    border: 1px solid var(--rule);
-    border-radius: 0;
-    padding: 6px 16px;
-    font-family: var(--sans);
-    font-size: 14px;
-    cursor: pointer;
-  }
-  button.primary:hover:not(:disabled) { background: var(--surface-2); }
-  button.primary:disabled { opacity: 0.55; cursor: wait; }
-  #status {
-    margin: 0.7em 0;
-    font-size: 13px;
-    color: var(--muted);
-    min-height: 1.4em;
-  }
-  #status.error { color: var(--err); }
-  table.wikitable {
-    width: 100%;
-    border-collapse: collapse;
-    border: 1px solid var(--rule);
-    background: var(--surface);
-    font-size: 14px;
-    margin-top: 0.75em;
-  }
-  table.wikitable th, table.wikitable td {
-    border: 1px solid var(--rule);
-    padding: 6px 8px;
-    vertical-align: middle;
-  }
-  table.wikitable th {
-    background: var(--surface-2);
-    font-weight: 400;
-    text-align: left;
-  }
-  .mono { font-family: var(--mono); font-size: 12.5px; }
-  audio { height: 32px; width: 230px; display: block; }
-  .empty { color: var(--muted); font-size: 14px; margin: 0.5em 0; }
-</style>
-</head>
-<body>
-<main>
-  <div class="top">
-    <h1>Caramel-2</h1>
-    <button type="button" class="link-btn theme-toggle" id="themeBtn">dark</button>
-  </div>
-  <p class="subtitle">Local speech synthesis on Apple Silicon. Outputs are saved to <code>generations/</code>.</p>
-
-  <form id="form">
-    <div class="row">
-      <span>Voice:</span>
-      <label><input type="radio" name="voice" value="caramel-2-female" checked> caramel-2-female</label>
-      <label><input type="radio" name="voice" value="caramel-2-male"> caramel-2-male</label>
-      <span class="sep">|</span>
-      <label>Tone
-        <select id="style" name="style">
-          <option value="normal" selected>Normal</option>
-          <option value="thinking">Thinking</option>
-          <option value="happy">Happy</option>
-          <option value="excited">Excited</option>
-          <option value="serious">Serious</option>
-          <option value="shout">Shout</option>
-        </select>
-      </label>
-      <label>Seed <input type="number" id="seed" name="seed" value="697" min="0" max="4294967295"></label>
-    </div>
-
-    <textarea id="text" name="text" required placeholder="Type text to speak...">Hey, have you got a minute? I was, um, just calling to check in.</textarea>
-
-    <div class="tools">
-      <div class="tools-line">
-        <span>Pauses:</span>
-        <button type="button" class="link-btn" data-insert="<p:200>">200 ms</button>
-        <button type="button" class="link-btn" data-insert="<p:500>">500 ms</button>
-        <button type="button" class="link-btn" data-insert="<p:900>">900 ms</button>
-        <span class="sep">|</span>
-        <span>Hesitations:</span>
-        <button type="button" class="link-btn" data-insert="um,">um,</button>
-        <button type="button" class="link-btn" data-insert="uh,">uh,</button>
-        <button type="button" class="link-btn" data-insert="...">...</button>
-        <button type="button" class="link-btn" data-insert="I... I">I... I</button>
-        <button type="button" class="link-btn" data-insert="a... a">a... a</button>
-        <button type="button" class="link-btn" data-insert="wait...">wait...</button>
-      </div>
-      <div class="tools-line">
-        <span>Examples:</span>
-        <button type="button" class="link-btn" data-sample="checkin">Check-in</button>
-        <button type="button" class="link-btn" data-sample="goodnews">Good news</button>
-        <button type="button" class="link-btn" data-sample="honest">Honest</button>
-        <button type="button" class="link-btn" data-sample="thinking">Thinking</button>
-        <button type="button" class="link-btn" data-sample="serious">Serious</button>
-        <button type="button" class="link-btn" data-sample="shout">Shout</button>
-      </div>
-    </div>
-
-    <details>
-      <summary>Sampling options</summary>
-      <div class="adv">
-        <label>Guidance
-          <select id="schedule" name="schedule">
-            <option value="cosine125_180" selected>Cosine 1.25 → 1.80 (default)</option>
-            <option value="cosine130_185">Cosine 1.30 → 1.85 (crisp)</option>
-            <option value="linear120_185">Linear 1.20 → 1.85</option>
-            <option value="flat125">Flat 1.25 (relaxed)</option>
-          </select>
-        </label>
-        <label>Steps
-          <select id="steps" name="steps">
-            <option value="16" selected>16 (best quality)</option>
-            <option value="10">10 (faster)</option>
-          </select>
-        </label>
-        <label>Best of
-          <select id="best_of" name="best_of">
-            <option value="4" selected>4 (auto-select cleanest)</option>
-            <option value="2">2 (balanced)</option>
-            <option value="1">1 (single seed)</option>
-          </select>
-        </label>
-      </div>
-    </details>
-
-    <div class="row">
-      <button type="submit" class="primary" id="submitBtn">Generate</button>
-      <span id="status" role="status" aria-live="polite"></span>
-    </div>
-  </form>
-
-  <h2>Generations</h2>
-  <div id="list"></div>
-</main>
-<script>
-const form = document.getElementById('form');
-const textEl = document.getElementById('text');
-const statusEl = document.getElementById('status');
-const submitBtn = document.getElementById('submitBtn');
-const listEl = document.getElementById('list');
-const themeBtn = document.getElementById('themeBtn');
-
-function setTheme(t) {
-  document.documentElement.dataset.theme = t;
-  themeBtn.textContent = t === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('caramel-theme', t);
-}
-setTheme(localStorage.getItem('caramel-theme') || 'light');
-themeBtn.onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
-
-const SAMPLES = {
-  checkin: { style: 'normal', text: "Hey, have you got a minute? I was, um, just about to put the kettle on, and I missed hearing your voice." },
-  goodnews: { style: 'excited', text: "Wait, hold on... you got the apartment? The one with the little balcony? Oh, I'm so happy for you!" },
-  honest: { style: 'normal', text: "Do I miss you? <p:500> Yeah... I... I do. Especially on Sundays. Do you ever reach for your phone without thinking?" },
-  thinking: { style: 'thinking', text: "Okay, look, um... <p:500> let me think about that for a second. I... I think you should take the offer, honestly." },
-  serious: { style: 'serious', text: "Listen to me. <p:500> Don't rush this decision. Take tonight to sleep on it, and call me in the morning." },
-  shout: { style: 'shout', text: "Hey! Over here! <p:200> Stay right there, I'm crossing the street!" },
-};
-
-for (const btn of document.querySelectorAll('[data-insert]')) {
-  btn.onclick = () => {
-    const pos = textEl.selectionEnd;
-    const token = btn.dataset.insert;
-    const before = textEl.value.slice(0, pos);
-    const after = textEl.value.slice(pos);
-    const glue = token === '...';
-    const l = !glue && before && !/\s$/.test(before) ? ' ' : '';
-    const r = after && !/^\s/.test(after) ? ' ' : '';
-    textEl.setRangeText(l + token + r, pos, pos, 'end');
-    textEl.focus();
-  };
-}
-
-for (const btn of document.querySelectorAll('[data-sample]')) {
-  btn.onclick = () => {
-    const s = SAMPLES[btn.dataset.sample];
-    textEl.value = s.text;
-    document.getElementById('style').value = s.style;
-    textEl.focus();
-  };
-}
-
-function renderList(items, autoplayName = null) {
-  if (!items.length) {
-    listEl.innerHTML = '<p class="empty">No generations yet.</p>';
-    return;
-  }
-  const rows = items.map(it => `
-    <tr>
-      <td class="mono">${it.name}</td>
-      <td>${it.duration.toFixed(2)} s</td>
-      <td><audio controls preload="metadata" src="/generations/${encodeURIComponent(it.name)}" ${it.name === autoplayName ? 'autoplay' : ''}></audio></td>
-      <td><a href="/generations/${encodeURIComponent(it.name)}" download="${it.name}">Download</a></td>
-    </tr>`).join('');
-  listEl.innerHTML = `<table class="wikitable"><thead><tr><th>File</th><th>Length</th><th>Audio</th><th>Save</th></tr></thead><tbody>${rows}</tbody></table>`;
-}
-
-async function loadList(autoplayName = null) {
-  const res = await fetch('/api/list');
-  const data = await res.json();
-  renderList(data.items || [], autoplayName);
-}
-
-form.onsubmit = async (e) => {
-  e.preventDefault();
-  const voice = form.elements.voice.value;
-  const style = document.getElementById('style').value;
-  const schedule = document.getElementById('schedule').value;
-  const steps = Number(document.getElementById('steps').value) || 16;
-  const best_of = Number(document.getElementById('best_of').value) || 4;
-  const text = textEl.value.trim();
-  const seed = Number(document.getElementById('seed').value) || 697;
-  if (!text) return;
-  submitBtn.disabled = true;
-  statusEl.className = '';
-  statusEl.textContent = best_of > 1 ? `Generating best of ${best_of}...` : 'Generating...';
-  try {
-    const res = await fetch('/api/generate', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text, voice, style, schedule, steps, seed, best_of}),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Generation failed.');
-    statusEl.textContent = `Saved ${data.name} (${data.duration.toFixed(2)} s in ${data.elapsed.toFixed(2)} s).`;
-    await loadList(data.name);
-  } catch (err) {
-    statusEl.className = 'error';
-    statusEl.textContent = err.message;
-  } finally {
-    submitBtn.disabled = false;
-  }
-};
-
-loadList();
-</script>
-</body>
-</html>
+This is the one part of Maya that uses the internet. Only the question you asked is sent: to a search
+engine (DuckDuckGo, else Yahoo, else Bing), to the pages it finds, and to wttr.in for the weather.
 """
 
+import asyncio
+import base64
+import re
+import time
+import urllib.parse
 
-def _list_generations():
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    items = []
-    for p in sorted(OUT_DIR.glob("*.wav"), key=lambda x: x.stat().st_mtime, reverse=True):
+import aiohttp
+
+BROWSER = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                         "Chrome/131.0 Safari/537.36", "Accept-Language": "en-IN,en;q=0.9",
+           "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+# Wikipedia asks programs to say what they are, and blocks ones that pretend to be a browser.
+HONEST = {"User-Agent": "MayaDesktopHelper/1.0 (personal voice assistant; python-aiohttp)"}
+BLOCKED = re.compile(r"request is automated|are you a robot|captcha|access denied|enable javascript|unusual traffic",
+                     re.I)
+
+
+def _soup(html: str):
+    from bs4 import BeautifulSoup
+    return BeautifulSoup(html, "lxml")
+
+
+def _text(node) -> str:
+    return re.sub(r"\s+", " ", node.get_text(" ", strip=True)).strip() if node else ""
+
+
+async def _get(http, method, url, wait: float = 6, **kw) -> tuple:
+    headers = HONEST if "wikipedia.org" in url else BROWSER
+    async with http.request(method, url, headers=headers, timeout=aiohttp.ClientTimeout(total=wait), **kw) as r:
+        return r.status, await r.text(errors="replace"), r.headers.get("content-type", "")
+
+
+async def _duckduckgo(http, q):
+    status, html, _ = await _get(http, "POST", "https://lite.duckduckgo.com/lite/", wait=3, data={"q": q})
+    if status != 200:  # 202: it thinks we are a robot, for now
+        print(f"DuckDuckGo said {status}", flush=True)
+        return []
+    soup = _soup(html)
+    links, snippets = soup.select("a.result-link"), soup.select("td.result-snippet")
+    return [{"title": _text(a), "url": a.get("href", ""), "snippet": _text(s)} for a, s in zip(links, snippets)]
+
+
+_visited = set()  # sessions that have opened Yahoo's home page: it answers searches better with its cookies
+
+
+async def _yahoo(http, q):
+    if id(http) not in _visited:
         try:
-            info = sf.info(str(p))
-            items.append({"name": p.name, "duration": info.duration})
+            await _get(http, "GET", "https://search.yahoo.com/", wait=4)
+            _visited.add(id(http))
         except Exception:
+            pass
+    status, html, _ = await _get(http, "GET", "https://search.yahoo.com/search", params={"p": q})
+    if status != 200:
+        print(f"Yahoo said {status}", flush=True)
+        return []
+    out = []
+    for div in _soup(html).select("div.algo"):
+        a = div.select_one(".compTitle a") or div.select_one("a")
+        href = a.get("href", "") if a else ""
+        if m := re.search(r"/RU=([^/]+)/", href):
+            href = urllib.parse.unquote(m[1])
+        title = _text(div.select_one("h3")) or _text(a)
+        out.append({"title": re.sub(r"^.*?›\s*", "", title), "url": href, "snippet": _text(div.select_one(".compText"))})
+    return out
+
+
+async def _bing(http, q):
+    status, html, _ = await _get(http, "GET", "https://www.bing.com/search", params={"q": q, "setlang": "en"})
+    if status != 200:
+        return []
+    out = []
+    for li in _soup(html).select("li.b_algo"):
+        a = li.select_one("h2 a")
+        if not a:
             continue
-    return items
+        href = a.get("href", "")
+        if "bing.com/ck/a" in href:
+            u = urllib.parse.parse_qs(urllib.parse.urlparse(href).query).get("u", [""])[0]
+            if u.startswith("a1"):
+                href = base64.urlsafe_b64decode(u[2:] + "=" * (-len(u[2:]) % 4)).decode("utf-8", "replace")
+        out.append({"title": _text(a), "url": href, "snippet": _text(li.select_one(".b_caption p"))})
+    return out
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
+STOP = set("""the a an of to in on for and or is are was were what who whom which when where why how do does did
+    can could should would will i me my you your it its this that these those with from by at as be about tell
+    please find out look up search""".split())
 
-    def _send(self, code: int, mime: str, body: bytes):
-        self.send_response(code)
-        self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Frame-Options", "DENY")
-        self.end_headers()
-        self.wfile.write(body)
 
-    def do_GET(self):
-        if self.path == "/":
-            self._send(200, "text/html; charset=utf-8", HTML.encode("utf-8"))
-        elif self.path == "/api/list":
-            self._send(200, "application/json", json.dumps({"items": _list_generations()}).encode("utf-8"))
-        elif self.path.startswith("/generations/"):
-            name = Path(unquote(self.path[len("/generations/"):])).name
-            f = OUT_DIR / name
-            if f.is_file() and f.suffix == ".wav":
-                self._send(200, "audio/wav", f.read_bytes())
-            else:
-                self.send_error(404)
-        else:
-            self.send_error(404)
+def relevant(results: list, q: str) -> list:
+    """The results that mention the question's words: engines sometimes answer a different question."""
+    words = [w for w in re.findall(r"[a-z0-9]+", q.lower()) if w not in STOP and len(w) > 2]
+    if not words:
+        return results
+    need = len(words) if len(words) <= 2 else -(-len(words) * 3 // 5)  # all of two words; three of four
+    return [r for r in results if sum(w in (r["title"] + " " + r["snippet"]).lower() for w in words) >= need]
 
-    def do_POST(self):
-        if not self._from_local_page():
-            self._send(403, "application/json", b'{"error":"Use the local page."}')
-            return
-        if self.path != "/api/generate":
-            self._send(404, "application/json", b'{"error":"Not found"}')
-            return
+
+# ---- Feeds and Wikipedia: made for programs to read, so they don't turn Maya away -------------------
+
+def _xml(body: str):
+    import warnings
+    from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+    warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+    return BeautifulSoup(body, "xml")
+
+
+async def _news_feed(http, url, params):
+    status, body, _ = await _get(http, "GET", url, wait=5, params=params)
+    if status != 200:
+        return []
+    out = []
+    for item in _xml(body).find_all("item")[:8]:
+        title, link = _text(item.find("title")), _text(item.find("link"))
+        about = re.sub(r"\s+", " ", _soup(item.find("description").get_text() if item.find("description") else "")
+                       .get_text(" ")).strip()
+        when = _text(item.find("pubDate"))
         try:
-            n = int(self.headers.get("Content-Length", 0))
-            if not 0 < n <= MAX_REQUEST_BYTES:
-                raise ValueError("The text is empty or too long.")
-            req = json.loads(self.rfile.read(n))
-            text = str(req.get("text", "")).strip()
-            voice = req.get("voice", VOICES[0])
-            style = req.get("style", "normal")
-            schedule = req.get("schedule", "cosine125_180")
-            steps = int(req.get("steps", 16))
-            seed = int(req.get("seed", 697))
-            best_of = max(1, min(4, int(req.get("best_of", 4))))
-            path, duration, elapsed = self.server.model.submit(
-                self.server.engine.generate,
-                text, voice=voice, seed=seed, steps=steps, style=style, schedule=schedule, best_of=best_of,
-            ).result()
-            body = json.dumps({"name": path.name, "duration": duration, "elapsed": elapsed}).encode("utf-8")
-            self._send(200, "application/json", body)
-        except Exception as exc:
-            print(f"Error: {exc}", file=sys.stderr, flush=True)
-            self._send(400, "application/json", json.dumps({"error": str(exc)}).encode("utf-8"))
-
-    def _from_local_page(self):
-        # Other websites must not be able to use the model.
-        host = self.headers.get("Host")
-        port = self.server.server_port
-        return (host in (f"127.0.0.1:{port}", f"localhost:{port}")
-                and self.headers.get("Origin") in (None, f"http://{host}")
-                and self.headers.get_content_type() == "application/json")
+            from email.utils import parsedate_to_datetime
+            stamp = parsedate_to_datetime(when).timestamp()
+        except Exception:
+            stamp = 0
+        snippet = (f"({when[:16]}) " if when else "") + (about if about and about not in title else "")
+        out.append({"title": title, "url": link, "snippet": snippet.strip() or title, "stamp": stamp})
+    return out
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Caramel-2 local web interface.")
-    parser.add_argument("--port", type=int, default=7860)
-    args = parser.parse_args()
+async def _bing_news(http, q):
+    return await _news_feed(http, "https://www.bing.com/news/search", {"q": q, "format": "rss"})
+
+
+async def _google_news(http, q):
+    return await _news_feed(http, "https://news.google.com/rss/search", {"q": q, "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
+
+
+async def _wikipedia(http, q):
+    words = " ".join(w for w in re.findall(r"[A-Za-z0-9]+", q) if w.lower() not in STOP) or q
+    status, body, _ = await _get(http, "GET", "https://en.wikipedia.org/w/rest.php/v1/search/page", wait=5,
+                                 params={"q": words, "limit": 3})
+    if status != 200:
+        return []
+    import json
+    out = []
+    for page in json.loads(body).get("pages", [])[:2]:
+        key = page.get("key", "")
+        try:
+            st, summary, _ = await _get(http, "GET", "https://en.wikipedia.org/api/rest_v1/page/summary/" +
+                                        urllib.parse.quote(key), wait=5)
+            extract = json.loads(summary).get("extract", "") if st == 200 else ""
+        except Exception:
+            extract = ""
+        out.append({"title": page.get("title", key), "url": "https://en.wikipedia.org/wiki/" + key,
+                    "snippet": extract[:500] or re.sub(r"<[^>]+>", "", page.get("excerpt", ""))})
+    return out
+
+
+# ---- Searching, from the first choice to the last resort --------------------------------------------
+
+_cache = {}  # query -> (when, results): the same question twice in 20 minutes doesn't search twice
+_resting = {}  # engine -> until when it is skipped, after it turned Maya away
+
+
+def _rest(name: str, minutes: float = 10):
+    _resting[name] = time.time() + minutes * 60
+    print(f"Skipping {name} for {minutes:.0f} minutes", flush=True)
+
+
+async def _try(engine, http, q) -> list:
+    name = engine.__name__[1:]
+    if _resting.get(name, 0) > time.time():
+        return []
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    except OSError as exc:
-        parser.error(f"can't use port {args.port} ({exc.strerror}). Try another one with --port.")
+        found = [r for r in await engine(http, q) if r["url"].startswith("http") and (r["snippet"] or r["title"])]
+    except Exception as exc:
+        print(f"Search with {name} failed: {exc!r}", flush=True)
+        found = None
+    if not found:  # refused, broken or empty: give it a rest rather than waiting on it again
+        _rest(name, 10 if found is None or engine in (_yahoo, _duckduckgo) else 2)
+        return []
+    return found
 
-    print("Loading Caramel-2...", flush=True)
-    t0 = time.perf_counter()
-    # MLX arrays belong to the thread that made them, so one thread loads and runs the model.
-    model = ThreadPoolExecutor(max_workers=1)
-    engine = model.submit(CaramelEngine).result()
-    print(f"Ready in {time.perf_counter() - t0:.2f}s. Open http://127.0.0.1:{args.port}", flush=True)
 
-    server.engine = engine
-    server.model = model
+async def search(http, q: str) -> list:
+    """[{"title", "url", "snippet"}] about the question, or [] if every source failed."""
+    key = re.sub(r"\W+", " ", q.lower()).strip()
+    if key in _cache and time.time() - _cache[key][0] < 1200:
+        return _cache[key][1]
+    found = []
+    for engine in (_yahoo, _duckduckgo, _bing):
+        found = relevant(await _try(engine, http, q), q)
+        if len(found) >= 2:
+            print(f"Searched {engine.__name__[1:]}: {len(found)} results", flush=True)
+            break
+    else:  # the search engines turned Maya away: ask news feeds and Wikipedia, all at once
+        groups = await asyncio.gather(*(_try(e, http, q) for e in (_bing_news, _google_news, _wikipedia)))
+        found, seen = [], set()
+        for r in (r for g in zip(*[g + [None] * (8 - len(g)) for g in groups]) for r in g if r):  # take turns
+            if r["title"] not in seen:
+                seen.add(r["title"])
+                found.append(r)
+        found = relevant(found, q)
+        if re.search(r"\b(?:latest|news|recent|recently|today|yesterday|tonight|now|current|this week|score|won)\b", q.lower()):
+            found.sort(key=lambda r: -r.get("stamp", 0))  # news: newest first
+        else:
+            found.sort(key=lambda r: "wikipedia.org" not in r["url"])  # facts: the encyclopedia first
+        print(f"Searched feeds and Wikipedia: {len(found)} results", flush=True)
+    if found:
+        _cache[key] = (time.time(), found[:8])
+    return found[:8]
+
+
+def page_text(html: str, limit: int = 2500) -> str:
+    """The readable sentences of a page: paragraphs, list items, table cells. Menus and scripts are dropped."""
+    soup = _soup(html)
+    for tag in soup(["script", "style", "nav", "header", "footer", "aside", "form", "noscript", "svg", "button"]):
+        tag.decompose()
+    seen, parts = set(), []
+    for node in soup.find_all(["p", "li", "h1", "h2", "h3", "td"]):
+        t = _text(node)
+        if len(t.split()) >= 5 and t not in seen:
+            seen.add(t)
+            parts.append(t)
+    text = "\n".join(parts)
+    return "" if BLOCKED.search(text[:600]) else text[:limit]
+
+
+async def read(http, url: str) -> str:
     try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+        status, html, kind = await _get(http, "GET", url)
+        return page_text(html) if status == 200 and "html" in kind else ""
+    except Exception:
+        return ""
 
 
-if __name__ == "__main__":
-    main()
+async def look_up(http, q: str, pages: int = 2) -> tuple:
+    """(results, page texts): search, then read the top pages at the same time, for at most 5 seconds."""
+    results = await search(http, q)
+    tasks = [asyncio.ensure_future(read(http, r["url"])) for r in results[:pages]]
+    if tasks:
+        await asyncio.wait(tasks, timeout=5)
+    texts = [t.result() if t.done() and not t.cancelled() else "" for t in tasks]
+    for t in tasks:
+        t.cancel()
+    return results, texts
+
+
+def sources_text(results: list, texts: list, limit: int = 1100) -> str:
+    """What the model reads: the top results' titles and snippets, and a little of the best page. Kept short:
+    the local model reads about 85 words' worth a second, so every 300 characters is another second of waiting."""
+    out = []
+    for i, r in enumerate(results[:4], 1):
+        site = urllib.parse.urlparse(r["url"]).netloc.removeprefix("www.")
+        out.append(f"[{i}] {r['title'][:90]} ({site}): {r['snippet'][:220]}")
+    page = next((t for t in texts if t), "")
+    if page:
+        out.append("From the top page: " + page[:400])
+    return "\n".join(out)[:limit]
+
+
+def sites(results: list, n: int = 3) -> list:
+    names = []
+    for r in results:
+        site = urllib.parse.urlparse(r["url"]).netloc.removeprefix("www.")
+        if site and site not in names:
+            names.append(site)
+    return names[:n]
+
+
+# ---- Weather ---------------------------------------------------------------------------------
+
+async def weather(http, place: str = "") -> dict:
+    """wttr.in's forecast. With no place, it guesses where you are from your internet address."""
+    url = "https://wttr.in/" + urllib.parse.quote(place or "") + "?format=j1"
+    status, body, _ = await _get(http, "GET", url)
+    if status != 200:
+        raise RuntimeError(f"wttr.in said {status}")
+    import json
+    return json.loads(body)
+
+
+def weather_words(data: dict, place: str, day: int = 0, asked: str = "") -> tuple:
+    """(sentences to say, text to show) for today (0) or tomorrow (1)."""
+    area = place.title() if place else ""
+    if not area:
+        try:
+            area = data["nearest_area"][0]["areaName"][0]["value"]
+        except (KeyError, IndexError):
+            area = "your area"
+    days = data.get("weather", [])
+    d = days[min(day, len(days) - 1)] if days else None
+    rain = max((int(h.get("chanceofrain", 0)) for h in d["hourly"]), default=0) if d else 0
+    midday = d["hourly"][len(d["hourly"]) // 2]["weatherDesc"][0]["value"].strip().lower() if d else ""
+    high, low = (d["maxtempC"], d["mintempC"]) if d else ("", "")
+    if rain >= 60:
+        wet = f"rain is likely, about {rain} percent"
+    elif rain >= 30:
+        wet = f"there's a {rain} percent chance of rain"
+    else:
+        wet = "rain is unlikely"
+    umbrella = re.search(r"\bumbrella\b", asked)
+    if day == 0:
+        now = data["current_condition"][0]
+        feel = now["weatherDesc"][0]["value"].strip().lower()
+        said = [f"Right now in {area} it's {now['temp_C']} degrees, with {feel}.",
+                f"Today goes up to {high} and down to {low}, and {wet}."]
+        shown = f"{area}: {now['temp_C']}°C, {feel}\nToday {low}–{high}°C, rain {rain}%"
+    else:
+        said = [f"Tomorrow in {area}: {midday}, between {low} and {high} degrees, and {wet}."]
+        shown = f"{area}, tomorrow: {midday}\n{low}–{high}°C, rain {rain}%"
+    if umbrella:
+        said.insert(0, "Yes, take an umbrella." if rain >= 40 else "You probably won't need an umbrella.")
+    return said, shown

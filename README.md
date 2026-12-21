@@ -60,7 +60,7 @@ It was built for, and runs on, a laptop with a 4 GB RTX 3050.
 | Speech to text | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `small.en` on the GPU |
 | Voice | Caramel-2, 1.1B parameters, ported from MLX to PyTorch + CUDA (`caramel.py`) |
 | Thinking | [Ollama](https://ollama.com) on the CPU: `qwen3:1.7b` for chat and routing |
-| Seeing | `qwen3.5:2b` for screenshots, Windows OCR for text on screen |
+| Seeing | `qwen3-vl:2b-instruct` for screenshots (falls back to `qwen3.5:2b`), Windows OCR for text on screen |
 | Searching what you saw | `nomic-embed-text` embeddings plus keyword search |
 | Controlling Windows | UI Automation, Win32, and OCR word boxes for clicks |
 
@@ -78,7 +78,7 @@ You need Windows 10 or 11, an NVIDIA GPU with 4 GB or more, Python 3.11, and [Ol
 3. Pull the models:
    ```
    ollama pull qwen3:1.7b
-   ollama pull qwen3.5:2b
+   ollama pull qwen3-vl:2b-instruct
    ollama pull nomic-embed-text
    ```
 4. Start Maya:

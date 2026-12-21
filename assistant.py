@@ -210,7 +210,7 @@ class Models:
             cancel.set()
 
     async def think(self, http: aiohttp.ClientSession, messages: list, limit: int = 200, model: str = None,
-                    fmt: str = None):
+                    fmt: str = None, temperature: float = None):
         """Yield the answer as the local model writes it. It runs on the CPU, as the GPU is full."""
         model = model or self.llm
         if model != self.loaded:  # RAM is tight: unload the other model first
@@ -221,6 +221,8 @@ class Models:
             self.loaded = model
         body = {"model": model, "messages": messages, "stream": True, "think": False, "keep_alive": self.keep_alive,
                 "options": {"num_gpu": 0, "num_ctx": 4096, "num_thread": 6, "num_predict": limit}}
+        if temperature is not None:  # 0 for answers that must not vary, like where a button is
+            body["options"]["temperature"] = temperature
         if fmt:
             body["format"] = fmt  # "json": the answer is always valid JSON
         async with http.post(f"{OLLAMA}/api/chat", json=body) as res:

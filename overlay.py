@@ -1136,7 +1136,7 @@ class Brain:
         picture = await self.loop.run_in_executor(None, self.computer.shrink, image, side)
         messages = [{"role": "user", "content": POINT.replace("{what}", what), "images": [picture]}]
         try:
-            out = "".join([p async for p in self.models.think(self.http, messages, limit=80,
+            out = "".join([p async for p in self.models.think(self.http, messages, limit=80, temperature=0,
                                                               model=self.args.vision_model)])
         except Exception as exc:
             print(f"Point failed: {exc!r}", flush=True)
@@ -3262,11 +3262,31 @@ def watch_keyboard(events: queue.Queue):
             print(f"keyboard watcher: {line.strip()}", flush=True)
 
 
+def vision_model(wanted: str) -> str:
+    """The vision model to use: the one asked for if Ollama has it, else the older one Maya used before."""
+    import urllib.request
+    from assistant import OLLAMA
+    try:
+        with urllib.request.urlopen(f"{OLLAMA}/api/tags", timeout=5) as res:
+            have = {m["name"] for m in json.loads(res.read())["models"]}
+    except Exception:
+        return wanted  # Ollama isn't up yet: ask for it anyway
+    if wanted in have or f"{wanted}:latest" in have:
+        return wanted
+    for older in ("qwen3.5:2b",):
+        if older in have:
+            print(f"Vision: {wanted} isn't downloaded, using {older}. Run: ollama pull {wanted}", flush=True)
+            return older
+    return wanted
+
+
 def main():
     parser = argparse.ArgumentParser(description="Maya, a voice helper that floats over your screen.")
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--model", default="qwen3:1.7b")  # beat qwen2.5:3b on Maya's jobs, 30-45% faster
-    parser.add_argument("--vision-model", default="qwen3.5:2b")  # only for looking at the screen: slower at text
+    # Looking at the screen. On a Calculator test the instruct build of Qwen3-VL 2B found 7 of 7 buttons in
+    # 2.5 s each, where qwen3.5:2b found 4 in 9-16 s. Its plain qwen3-vl:2b tag always thinks first: too slow.
+    parser.add_argument("--vision-model", default="qwen3-vl:2b-instruct")
     parser.add_argument("--podcast-model", default="qwen3:4b-instruct-2507-q4_K_M")
     parser.add_argument("--mic", default=None, help="Part of the microphone's name. Leave out for the Windows default.")
     parser.add_argument("--welcome", action="store_true", help="Say hello once loaded. The Start with Windows shortcut uses it.")
@@ -3278,6 +3298,8 @@ def main():
     if sys.stdout is None or Path(sys.executable).name.lower() == "pythonw.exe":
         sys.stdout = sys.stderr = log
     os.environ["PYTHONUTF8"] = "1"
+    args.vision_model = vision_model(args.vision_model)
+    print(f"Vision: {args.vision_model}", flush=True)
 
     kernel = ctypes.windll.kernel32
     kernel.CreateMutexW(None, False, "CaramelOverlay")

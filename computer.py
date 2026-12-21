@@ -202,6 +202,94 @@ def type_text(text: str) -> int:
     return len(text)
 
 
+def _key_events(ch: str) -> list:
+    if ch == "\n":
+        return [(0x0D, 0, 0), (0x0D, 0, 2)]
+    units = ch.encode("utf-16-le")
+    out = []
+    for i in range(0, len(units), 2):  # a letter outside the basic plane is two units
+        code = int.from_bytes(units[i:i + 2], "little")
+        out += [(0, code, 4), (0, code, 4 | 2)]  # KEYEVENTF_UNICODE, then key up
+    return out
+
+
+def type_keys(text: str, stop=None) -> int:
+    """Type text letter by letter at a person's pace, so you can watch it appear. Long text is pasted
+    instead. stop() is asked between letters; returns how many letters were typed."""
+    import random
+    if len(text) > 160:
+        return type_text(text)
+    for n, ch in enumerate(text):
+        if stop and stop():
+            return n
+        _send(_key_events(ch))
+        time.sleep(random.uniform(0.018, 0.045) + (0.06 if ch in " .,\n" and random.random() < 0.3 else 0))
+    return len(text)
+
+
+def escape_pressed() -> bool:
+    """Was Esc pressed since the last time this was asked?"""
+    return bool(user32.GetAsyncKeyState(0x1B) & 0x0001)
+
+
+def glide(x: int, y: int, ring=None, ms: float = None) -> bool:
+    """Move the mouse to (x, y) the way a hand does: a gentle curve, quick in the middle, slow at both ends.
+    The ring follows it. Returns False if you moved the mouse meanwhile: you have taken over."""
+    import math
+    import random
+    sx, sy = win32_cursor()
+    dist = math.hypot(x - sx, y - sy)
+    if dist < 2:
+        if ring:
+            ring.at(x, y)
+        return True
+    ms = ms or min(650, max(220, 160 + dist * 0.35))
+    bend = random.choice((-1, 1)) * min(80, dist * 0.12)  # a slight arc, never a ruler-straight line
+    cx = (sx + x) / 2 - (y - sy) / dist * bend
+    cy = (sy + y) / 2 + (x - sx) / dist * bend
+    steps = max(10, int(ms / 8))
+    last = (sx, sy)
+    for i in range(1, steps + 1):
+        now = win32_cursor()
+        if abs(now[0] - last[0]) + abs(now[1] - last[1]) > 25:
+            return False
+        t = i / steps
+        e = t * t * t * (10 - 15 * t + 6 * t * t)  # minimum-jerk easing
+        px = (1 - e) ** 2 * sx + 2 * (1 - e) * e * cx + e * e * x
+        py = (1 - e) ** 2 * sy + 2 * (1 - e) * e * cy + e * e * y
+        last = (round(px), round(py))
+        user32.SetCursorPos(*last)
+        if ring:
+            ring.at(*last)
+        time.sleep(ms / 1000 / steps)
+    return True
+
+
+def press_here(hwnd, x: int, y: int) -> str:
+    """Click where the mouse already is, if that spot belongs to hwnd. Returns "" or why it didn't."""
+    import win32gui
+    l, t, r, b = win32gui.GetWindowRect(hwnd)
+    if not (l <= x < r and t <= y < b):
+        return "outside"
+    under = user32.WindowFromPoint(w.POINT(x, y))
+    if not under or user32.GetAncestor(under, 2) != hwnd:
+        return "covered"
+    hit = user32.SendMessageW(hwnd, 0x0084, 0, (y & 0xFFFF) << 16 | (x & 0xFFFF))
+    if hit in (3, 8, 9, 20, 21):
+        return "frame"
+    user32.mouse_event(0x0002, 0, 0, 0, 0)
+    time.sleep(0.04)
+    user32.mouse_event(0x0004, 0, 0, 0, 0)
+    return ""
+
+
+def scroll(clicks: int):
+    """Turn the mouse wheel where the mouse is: positive is up."""
+    for _ in range(abs(clicks)):
+        user32.mouse_event(0x0800, 0, 0, 120 if clicks > 0 else -120, 0)
+        time.sleep(0.03)
+
+
 # ---- Clipboard -------------------------------------------------------------------------
 
 _clip_lock = threading.Lock()

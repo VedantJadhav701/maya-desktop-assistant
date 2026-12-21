@@ -228,6 +228,11 @@ PERIOD = re.compile(r"\b(?:this|in the|tomorrow|tonight)?\s*(morning|afternoon|e
 
 
 def digits(t: str) -> str:
+    # "at 6 30 am", "6 30 in the morning": Whisper sometimes writes a time with a space instead of a colon
+    t = re.sub(r"\b(\d{1,2}) ([0-5]\d)(?=\s*(?:am|pm|o'clock)\b|\s+(?:in the )?(?:morning|afternoon|evening|night|"
+               r"tonight|today|tomorrow)\b)", r"\1:\2", t)
+    t = re.sub(r"\b(at|by|till|until) (\d{1,2}) ([0-5]\d)\b(?! (?:minutes?|hours?|seconds?|mins?))", r"\1 \2:\3", t)
+    t = re.sub(r"\bfor (?=\d{1,2}:\d{2}\b|\d{1,2}\s*(?:am|pm)\b)", "at ", t)  # "an alarm for 6:30" is a time
     t = re.sub(r"\b" + TENS + r"\b", lambda m: str(NUMBERS[m[1]] + NUMBERS[m[2]]), t)
     t = re.sub(r"\b(" + "|".join(NUMBERS) + r")\b", lambda m: str(NUMBERS[m[1]]), t)
     t = re.sub(r"\b(?:half an hour|a half hour|half hour|30 mins)\b", "30 minutes", t)
@@ -350,7 +355,10 @@ TO_TASKS = re.compile(r"\b(?:put|add|save|keep|write)(?: it| that| this| them)? 
                       r"(?:tasks?|task list|to-?dos?|to-?do list|list)\b")
 REMIND_THAT = re.compile(r"(?:,? ?\b(?:and|so|also|then|please)\b)*,? ?(?:remind me(?: of| about)? (?:that|this|it|of it|"
                          r"about it)\b|" + TO_TASKS.pattern + r")")
-CORRECTION = re.compile(r"\b(?:at )?\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?,? (?:no|sorry|i mean|actually|not|no no)"
+CORRECTION = re.compile(r"\b(?:at )?\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?,? (?:no|sorry|i mean|actually|not|no no|"
+                        r"(?:but |so |and )?(?:i (?:have|want|need|would like) to |let's |please |can you |you can )?"
+                        r"(?:modify|change|move|shift|update|edit|make)(?: it| that| this| the time| the alarm)?"
+                        r"(?:,? (?:and|to))?(?: (?:do|make it|set it|keep it|put it))?(?: (?:to|for|at))?)"
                         r"(?:,? (?:like|sorry|i mean|actually))?,? (?=(?:at |like )?\d)")
 
 
@@ -361,7 +369,7 @@ def tidy_request(t: str) -> tuple:
     also_task = bool(TO_TASKS.search(t))
     if REMIND_THAT.search(t) and not re.match(r"\s*(?:please )?remind me (?:of |about )?(?:that|this|it)\b\s*$", t):
         t = REMIND_THAT.sub(" ", t)
-    t = CORRECTION.sub("", t)
+    t = CORRECTION.sub(lambda m: "at " if m[0].startswith("at ") else "", t)  # keep the "at" for the new time
     t = re.sub(r"\blike (?=\d)", "", t)
     return re.sub(r"\s+", " ", t).strip(" ,."), also_task
 
@@ -633,6 +641,43 @@ def open_windows() -> list:
     return found
 
 
+BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe"}
+
+
+def close_tab(said: str) -> str:
+    """Close a browser tab by what it shows: "close YouTube". Returns the tab's title, or "" if none matches.
+    Runs on the accessibility thread. The tab is picked without moving the mouse, then closed with Ctrl+W."""
+    import uiautomation as auto
+    import computer
+    want = norm(said)
+    if len(want) < 3:
+        return ""
+    for h, title, exe, desc, cls in open_windows():
+        if exe.lower() not in BROWSERS:
+            continue
+        tab = None
+        for c, _ in auto.WalkControl(auto.ControlFromHandle(h), maxDepth=12):
+            if c.ControlTypeName == "TabItemControl" and want in norm(c.Name or ""):
+                tab = c
+                break
+        if tab is None:
+            continue
+        name = tab.Name
+        try:
+            tab.GetSelectionItemPattern().Select()
+        except Exception:
+            try:
+                tab.GetLegacyIAccessiblePattern().DoDefaultAction()
+            except Exception:
+                continue
+        time.sleep(0.3)
+        if not computer.bring(h) or want not in norm(computer.title(h)):
+            continue  # never press Ctrl+W unless that tab is the one in front
+        computer.press(["ctrl", "w"])
+        return name
+    return ""
+
+
 def find_windows(said: str, apps: "Apps" = None) -> tuple:
     """(windows to close, the name to say). Matches the program's name, never words inside a page title,
     so "close Notepad" leaves a browser tab about Notepad alone."""
@@ -682,7 +727,9 @@ FINISHED_DICTATING = re.compile(r"^(?:no,? )?(?:that's all|that is all|that's it
                                 r"that'll be all|all done|stop|bye|good ?night|thanks?|thank you)\b.{0,30}$"
                                 # "that's all" misheard: "that's awesome". No task starts with "that's".
                                 r"|^that(?:'s| is)\b.{0,15}$")
-LEADS = re.compile(r"^(?:and |so |also |okay |like |such as |the first one is |first one is |first task is |"
+LEADS = re.compile(r"^(?:and |so |also |okay |like |such as |(?:the )?(?:first|second|third|fourth|fifth|next|last|"
+                   r"another|one more)(?: one| task)?(?: is| that| which is)? |(?:add|put) (?:the )?(?:first|second|third|"
+                   r"fourth|fifth|next|another|one more)(?: one| task)?(?: is| that| which is)? |"
                    r"we (?:have|need|want|should|must|gotta) to |we've got to |first(?:ly)?,? |second(?:ly)?,? |third(?:ly)?,? |next,? |then,? |finally,? |"
                    r"lastly,? |number \d+,? |task \d+,? |one more,? |another one,? |tomorrow,? |"
                    r"i (?:need|have|want|should|must|gotta|got|ought) to |i've got to |i'll |i will |to |"
@@ -705,7 +752,7 @@ def todo_request(t: str, original: str = ""):
                         r"a couple of|couple of|my|two|three|four|five|\d+)? ?(?:new |more )?(?:tasks?|things|items|"
                         r"to-?dos?)(?: (?:to|on|in|into) (?:my |the )?(?:task list|to-?do list|todo list|" + LIST +
                         r"|list))?"
-                        r"(?:[\s,:]+(?:like|such as|which are|that are|namely|for example|:)?\s*(.*))?$", t)
+                        r"(?:[\s,:.]+(?:like|such as|which are|that are|namely|for example|:)?\s*(.*))?$", t)
     if generic:
         rest = generic[1] or ""
         words = [re.escape(w) for w in re.findall(r"[\w']+", rest)]
@@ -871,7 +918,9 @@ KEY_NAMES = {"enter": "enter", "return": "enter", "tab": "tab", "escape": "escap
              "left arrow": "left", "right arrow": "right"}
 KEY_NAMES.update({f"f{i}": f"f{i}" for i in range(1, 13)})
 MEDIA = [(r"(?:play|resume|pause|unpause)(?: the| my)?(?: music| song| video| track| playback| it| this| that)?|"
-          r"(?:play|start) (?:some |my )?music|stop the (?:music|song|video)", "play_pause", "Play / pause"),
+          r"(?:play|start) (?:some |my )?music|stop the (?:music|song|video)|"
+          r"(?:let's |i'm going to |now )?(?:start|restart|continue) (?:the |my |this )?(?:video|song|music)",
+          "play_pause", "Play / pause"),
          (r"(?:next|skip)(?: this| the)?(?: song| track| video)?|skip it|play the next (?:song|track|video)",
           "next", "Next track"),
          (r"(?:previous|last|go back a) (?:song|track|video)|play the (?:previous|last) (?:song|track|video)",
@@ -1279,6 +1328,9 @@ def sound(s: str) -> str:
     return re.sub(r"(.)\1+", r"\1", s)
 
 
+KNOWN_NAMES = {"chrome", "youtube", "whatsapp", "google", "gmail", "edge", "notepad", "spotify", "excel", "outlook",
+               "firefox", "github", "telegram", "instagram", "facebook", "twitter", "linkedin", "netflix", "teams", "zoom",
+               "slack", "discord", "calculator", "settings", "explorer", "photos", "vscode", "terminal", "powershell"}
 GLUE = {"of", "the", "a", "an", "to", "in", "on", "at", "for", "and", "or", "is", "my", "your", "with", "from",
         # command words: "check Rahul" is not "Caramel"
         "check", "open", "close", "read", "show", "call", "play", "find", "search", "send", "tell", "ask", "save",
@@ -1386,6 +1438,10 @@ class Words:
                             continue  # "as your" stays "as your": everyday words are never changed
                         if size > 1 and any(m[0].lower() in GLUE for m in span):
                             continue  # "pulse of AI" and "check Rahul" are phrases, not a misheard name
+                        if size > 1 and any(re.search(r"[^\s-]", text[x.end():y.start()]) for x, y in zip(span, span[1:])):
+                            continue  # "Chrome, like": a comma or full stop is between them, so they aren't one name
+                        if any(m[0].lower() in KNOWN_NAMES for m in span):
+                            continue  # "Chrome" is Chrome, never a sound-alike of one of your words
                         if score < (0.84 if size == 1 else 0.8):
                             continue
                     found.append((score, span[0].start(), span[-1].end(), word))

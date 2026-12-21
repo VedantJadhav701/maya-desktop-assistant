@@ -238,6 +238,7 @@ class Brain:
         self.loop = self.session = self.app = None
         self.ready, self.state = False, "loading"
         self.pending = None  # a reminder that is waiting for its time
+        self.last_todo_add = 0.0  # when you last added a task: "and the second one is..." follows it
         self.fired, self.fired_at = None, 0.0  # the last reminder that went off, for "snooze"
         self.history, self.talked = [], 0.0
         self.dictating, self.dictated, self.stop_after = False, 0, False  # taking down a list of tasks
@@ -476,7 +477,8 @@ class Brain:
                     self.loop.run_in_executor(None, self.voicelog.add, audio, raw, text, took)
                 if fixed:
                     print(f"Fixed words: {fixed}", flush=True)
-                if (self.tasks.clean(text) in PHANTOMS and len(audio) < 2.5 * 16000) or \
+                parts = {self.tasks.clean(p) for p in re.split(r"[.!?,]+", text) if p.strip()}
+                if (parts and parts <= PHANTOMS and (len(parts) == 1 and len(text) > 12 or len(audio) < 2.5 * 16000)) or \
                         re.search(r"enjoyed this video|thanks for watching|like and subscribe", text, re.I):
                     text = ""
                 if not re.search(r"\w", text):
@@ -554,12 +556,15 @@ class Brain:
             turn.append(x)
             voiced += p > 0.5
             quiet = quiet + 1 if p < 0.35 else 0
-            if quiet == 0:  # you went on talking: the early words were only half of it
+            if early and p > 0.5:  # you went on talking: the early words were only half of it
                 early = None
             if quiet == EARLY_FRAMES and not early and tries < 2 and len(turn) <= EARLY_MAX \
                     and voiced >= VOICED_FRAMES:
                 tries += 1
                 early = asyncio.ensure_future(self.models.transcribe(np.concatenate(turn)))
+                early_at = time.monotonic()
+                early.add_done_callback(lambda f, at=early_at: print(
+                    f"Early words in {(time.monotonic() - at) * 1000:.0f} ms", flush=True))
             if quiet >= QUICK_FRAMES and quick_ok and early is not checked and (text := ready()) is not None:
                 checked = early  # look at each early answer once
                 if self.quick(text):
@@ -695,7 +700,16 @@ class Brain:
             if due:
                 plan["due"] = due
                 return await self.confirm(plan)
+            asked = plan.get("_asked", 0)
+            if asked < 2 and len(t.split()) <= 6 and tasks.understand(text)["do"] == "chat":
+                plan["_asked"] = asked + 1  # "so add it, um": not an answer, and not a new request either
+                self.pending = plan
+                return await self.speak("Sorry, what time? Say something like, at 8 in the morning.")
         intent = tasks.understand(text)
+        if intent["do"] == "chat" and self.last_todo_add and time.time() - self.last_todo_add < 180 and \
+                re.match(r"(?:and |so |okay |also )*(?:the )?(?:(?:second|third|fourth|fifth|next|last) (?:one|task|thing)|"
+                         r"another(?: one| task)?|one more(?: task| thing)?)\b", t) and (item := tasks.clean_task(t, text)):
+            intent = {"do": "todo_add", "items": [item]}  # "and second one is to prepare for the interviews"
         print(f"Understood: {intent['do']}" + (f" {intent.get('name') or intent.get('query') or intent.get('goal') or ''}"
                                                if intent["do"] != "chat" else ""), flush=True)
         if intent["do"] == "open":
@@ -723,6 +737,15 @@ class Brain:
             recent = self.last_reminder if self.last_reminder and time.time() - self.last_reminder[0] < 180 else None
             plan = tasks.plan_reminder(text, now, recent[1] if recent and re.match(r"(?:and |so )?also\b|and\b",
                                                                                   t) else None)
+            plan["task"] = re.sub(r",?\s*(?:so (?:that )?)?when (?:you|i) (?:open|start|turn on) (?:your|my) "
+                                  r"(?:laptop|computer|pc)\b.*$", "", plan["task"]).strip(" ,.")
+            if re.fullmatch(r"(?:(?:add|put|set|keep|save) )?(?:it|that|this|them|these)(?: (?:in|to|as|into) "
+                            r"(?:the |your |a )?(?:reminders?|alarms?))?(?: .{0,40})?", plan["task"]) or \
+                    re.fullmatch(r"(?:add|put|set|keep|save) (?:it|that|this|them|these)\b.*", plan["task"]):
+                fresh = [i["text"] for i in self.todo.open_items()
+                         if now - datetime.fromisoformat(i["added"]) < timedelta(minutes=15)]
+                if fresh:  # "add it in reminders": the tasks you just told me
+                    plan["task"], plan["link"] = tasks.spoken_list(fresh[-3:]), "about"
             if plan["due"] is None:
                 self.pending = plan
                 return await self.speak("When should I remind you?")
@@ -735,6 +758,7 @@ class Brain:
             already = f" You already have {n} on the list." if n else ""
             return await self.speak(f"Sure, go ahead and tell me your tasks.{already} Say that's all when you're done.")
         elif intent["do"] == "todo_add":
+            self.last_todo_add = time.time()
             new = self.todo.add(intent["items"], now)
             self.post("todo", len(self.todo.open_items()))
             if not new:
@@ -855,7 +879,16 @@ class Brain:
             hits = [h]
         else:
             hits, name = await self.loop.run_in_executor(None, tasks.find_windows, intent["name"], self.apps)
-            if not hits:
+            if not hits:  # maybe a website in a browser tab: "close YouTube"
+                try:
+                    tab = await asyncio.wait_for(self.on_ui(tasks.close_tab, intent["name"]), 10)
+                except Exception as exc:
+                    print(f"Close tab failed: {exc!r}", flush=True)
+                    tab = ""
+                if tab:
+                    print(f"Closed tab {tab!r}", flush=True)
+                    self.post("mood", "happy")
+                    return await self.speak(f"Sure, I closed the {name} tab.")
                 return await self.speak(f"I don't see {name} open right now.")
         await self.loop.run_in_executor(None, tasks.close_windows, hits)
         print(f"Closed {len(hits)} window(s) of {name}", flush=True)
@@ -895,6 +928,13 @@ class Brain:
 
     async def confirm(self, plan: dict):
         tasks, now = self.tasks, datetime.now()
+        moved = []
+        if re.search(r"\bwake (?:you )?up\b", plan.get("task") or ""):  # one wake-up a day: a new time moves it
+            moved = [r for r in self.reminders.upcoming() if re.search(r"\bwake\b", r["task"] or "")
+                     and datetime.fromisoformat(r["due"]).date() == plan["due"].date()]
+            self.reminders.remove([r["id"] for r in moved])
+            if moved:
+                print(f"Moved wake-up from {[r['due'] for r in moved]}", flush=True)
         r = self.reminders.add(plan, now)
         self.last_reminder = (time.time(), plan["due"])
         when, shown = tasks.say_when(plan["due"], now), tasks.show_when(plan["due"], now)
@@ -907,7 +947,11 @@ class Brain:
             return
         self.post("reminders", len(self.reminders.upcoming()))
         self.post("mood", "happy")
-        if what:
+        if moved:
+            before = tasks.clock_words(datetime.fromisoformat(moved[0]["due"]))
+            await self.speak(f"Okay, I moved your wake-up from {before} to {when}.",
+                             show=f"Wake-up moved to {shown}.")
+        elif what:
             await self.speak(f"Okay, I'll remind you {what} {when}.",
                              show=f"I'll remind you {what}, {shown}.")
         else:

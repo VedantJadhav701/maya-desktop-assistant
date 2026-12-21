@@ -89,6 +89,22 @@ You need Windows 10 or 11, an NVIDIA GPU with 4 GB or more, Python 3.11, and [Ol
 
 `start_overlay.bat` expects a conda environment named `thermo_agent`. Edit the path in it if yours is different.
 
+## Testing what she understands
+
+`tests/cases.jsonl` holds real sentences said to Maya, as Whisper wrote them, with what she should do with
+each one (names are made up). Run it before every change:
+
+```
+python tests/run_cases.py
+```
+
+Cases marked `known` are mistakes she still makes: they're listed, but don't fail the run. Put sentences with
+real names in `tests/cases.local.jsonl`, which isn't pushed. With "Keep my last 20 recordings" on,
+`python tests/from_recordings.py` drafts new cases from what she heard.
+
+Reminders are read back before they're saved when something about them is unclear: two times in one
+sentence, "tomorrow" said after midnight, or a long or odd label. Say yes, no, or a new time.
+
 ## Your data
 
 Maya keeps everything in this folder, and none of it is committed: `.gitignore` leaves out your memory, reminders, tasks, screen history (`seen/`), activity log, meeting notes, saved items, profile and WhatsApp state. Delete those files and she forgets.

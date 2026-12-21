@@ -1,0 +1,86 @@
+// Real sentences said to Maya, as Whisper wrote them. Names of people and companies are swapped for made-up ones.
+// Reminders and alarms
+{"said": "Remind me in 10 minutes to drink some water.", "do": "remind", "due": "+0 14:10", "task": "drink some water", "unsure": false}
+{"said": "so you can see my screen so now you can see what a chat and I have message him I wake me up at 6 30 a.m. but I have to modify that and do 7 a.m.", "now": "2026-12-22 01:45", "do": "remind", "due": "+0 07:00", "task": "wake up", "unsure": true}
+{"said": "wake me up at 6 30 a.m.", "now": "2026-12-22 01:45", "do": "remind", "due": "+0 06:30", "task": "wake up", "unsure": false}
+{"said": "set an alarm for 6:30", "now": "2026-12-22 01:45", "do": "remind", "due": "+0 06:30", "task": "", "unsure": false}
+{"said": "set an alarm at 7 15", "now": "2026-12-22 01:45", "do": "remind", "due": "+0 07:15", "unsure": false}
+{"said": "remind me at 2, no like 1:30 to eat", "do": "remind", "due": "+1 13:30", "task": "eat", "unsure": true}
+{"said": "So tomorrow I can have one interview with Acme at 10.30 am and so remind me that and put in tasks.", "now": "2026-12-22 00:24", "do": "remind", "due": "+0 10:30", "task": "your interview with acme", "unsure": true}
+{"said": "remind me tomorrow at 3 to call Sam", "do": "remind", "due": "+1 15:00", "task": "call sam", "unsure": false}
+{"said": "you should remind me at 8 a.m. morning", "now": "2026-12-22 01:49", "do": "remind", "due": "+0 08:00", "task": "", "unsure": false}
+{"said": "Go to WhatsApp and message that wake me at 6.30 am tomorrow.", "now": "2026-12-22 00:19", "do": "remind", "due": "+0 06:30", "task": "wake up", "unsure": true}
+{"said": "So add it in reminders so when I open my laptop you will get me as a reminder.", "do": "remind", "due": null}
+{"said": "set a timer for 10 minutes", "do": "remind", "due": "+0 14:10", "task": ""}
+{"said": "at 8 a.m. today", "do": "model"}
+{"said": "So have you set a reminder.", "do": "list"}
+// Tasks
+{"said": "So I wanna add task to task list. First one is to do proper deployment tomorrow.", "do": "todo_add", "items": ["do proper deployment tomorrow"]}
+{"said": "Add finish the robot demo to my tasks.", "do": "todo_add", "items": ["finish the robot demo"]}
+{"said": "Maya, note down my tasks.", "do": "todo_dictate"}
+{"said": "So, add some tasks to task list like we have to complete the robotics task and second one is the application deployment and third one is to deploy the website to Azure", "do": "todo_add", "items": ["complete the robotics task", "the application deployment", "deploy the website to azure"]}
+{"said": "What are the tasks to complete?", "do": "todo_list"}
+{"said": "and what are the tasks I have added", "do": "todo_list"}
+{"said": "what are the tasks I have to do.", "do": "todo_list"}
+{"said": "I finished the report.", "do": "todo_done", "text": "the report"}
+{"said": "one more you can add that I have to give two interviews so that you can add in tasks", "do": "todo_add", "items": ["give two interviews"]}
+{"said": "Scratch that.", "do": "model"}
+// Lines said while dictating tasks
+{"said": "So add third one that I have interviews and I have to prepare for that.", "mode": "dictate", "item": "you have interviews and you have to prepare for that"}
+{"said": "I have to work on Maya", "mode": "dictate", "item": "work on Maya"}
+{"said": "Buy milk for tomorrow.", "mode": "dictate", "item": "buy milk for tomorrow"}
+{"said": "Call the bank, then finish the report.", "mode": "dictate", "item": "call the bank, then finish the report"}
+// Noise that Whisper turned into words
+{"said": "Thank you. Thank you. Thank you.", "mode": "noise", "seconds": 6.8}
+{"said": "Thank you.", "mode": "noise", "seconds": 1.4}
+{"said": "I would like to thank you for your support. I hope you enjoyed this video. I hope you enjoyed it. I hope you enjoyed it. Thank you.", "mode": "noise", "seconds": 9}
+// Apps, keys, windows, media
+{"said": "So I said open Chrome.", "do": "open", "name": "chrome"}
+{"said": "Launch Chrome.", "do": "open", "name": "chrome"}
+{"said": "close YouTube", "do": "close", "name": "youtube"}
+{"said": "Now minimize all screen.", "do": "keys", "keys": ["win", "d"]}
+{"said": "Press enter.", "do": "keys", "keys": ["enter"]}
+{"said": "Select all.", "do": "keys", "keys": ["ctrl", "a"]}
+{"said": "can you crank the sound up a bit", "do": "volume", "how": "up"}
+{"said": "stop the video", "do": "media", "key": "play_pause"}
+{"said": "Let's start the video.", "do": "media", "key": "play_pause"}
+{"said": "Click send.", "do": "click", "name": "send"}
+{"said": "Start typing.", "do": "type_mode"}
+{"said": "Press end, then type see you soon and press enter.", "do": "model"}
+{"said": "Select all, make it polite, and copy it.", "do": "model"}
+{"said": "Open it.", "do": "model"}
+// YouTube
+{"said": "Open YouTube and play Kesariya song.", "do": "youtube", "query": "kesariya song"}
+{"said": "Play first video", "do": "youtube", "pick": 1}
+{"said": "Open the second one.", "do": "youtube", "pick": 2}
+// Screen, files, web
+{"said": "Summarize this.", "do": "screen", "how": "ask"}
+{"said": "Tumorize this screen", "do": "screen", "how": "ask"}
+{"said": "So the screen you are seeing, please summarize.", "do": "screen", "how": "ask"}
+{"said": "Make this more polite and professional.", "do": "screen", "how": "rewrite"}
+{"said": "Translate what I copied to Hindi.", "do": "screen", "how": "translate"}
+{"said": "Find my resume PDF.", "do": "file"}
+{"said": "Open the report I edited yesterday.", "do": "file"}
+{"said": "Look up the population of Pune.", "do": "web_answer"}
+{"said": "Who won the IPL 2026 final?", "do": "web_answer"}
+{"said": "Do I need an umbrella tomorrow?", "do": "weather", "day": 1}
+// WhatsApp
+{"said": "Check my WhatsApp, any current message or any call or any important work.", "do": "whatsapp"}
+{"said": "check team updates group on whatsapp", "do": "whatsapp_chat", "name": "team updates"}
+{"said": "message on whatsapp to Sam to wake up me at 6.30 am today", "do": "wa_send", "name": "sam", "text": "Please wake me up at 6.30 am today"}
+// Memory and words
+{"said": "Remember my manager is Asha.", "do": "remember"}
+{"said": "What do you remember about me?", "do": "recall"}
+{"said": "Forget about my manager.", "do": "forget"}
+{"said": "Add Kokoro and Azure to my words.", "do": "words_add", "words": ["kokoro", "azure"]}
+{"said": "What words do you know?", "do": "words_list"}
+// Small talk goes to the model
+{"said": "I had a really long day today", "do": "model"}
+{"said": "we should build a robot for the farmers next year", "do": "model"}
+{"said": "And second one is like to do interviews like I have two interviews tomorrow. So prepare for the interviews from morning only.", "do": "model"}
+{"said": "remove buy milk from my tasks", "do": "todo_done", "text": "buy milk"}
+{"said": "delete call the bank from the list", "do": "todo_done", "text": "call the bank"}
+{"said": "clear my tasks", "do": "todo_clear"}
+{"said": "remove everything from my tasks", "do": "todo_clear"}
+{"said": "click the send button", "do": "click", "name": "send"}
+{"said": "open notepad", "do": "open", "name": "notepad"}

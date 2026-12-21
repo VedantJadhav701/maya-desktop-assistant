@@ -246,6 +246,7 @@ class Brain:
         self.recorder = None  # taking meeting notes
         self.offered = (0.0, [])  # action items Maya offered to add to your tasks
         self.to_click = None  # (when, window, x, y, name): a click Maya asked you to confirm
+        self.agent_hold = None  # agent mode waiting for your OK: (when, goal, history, step, element name)
         self.offer = None  # (when, plan): a reminder Maya suggested on her own
         self.seen_hits, self.seen_at = [], 0.0  # what "open it" means after "what was that article…"
         self.glance_key, self.glance_since, self.glanced = None, 0.0, {}  # watch mode: the window in front
@@ -350,6 +351,8 @@ class Brain:
         import watch
         import whatsapp
         self.aboutme, self.later, self.watch, self.whatsapp = aboutme, later, watch, whatsapp
+        import agent
+        self.agent_mod, self.ring = agent, None
         self.watching = watch.Settings()
         self.glimpses, self.saved, self.replies = watch.Glimpses(), later.Saved(), whatsapp.Replies()
         self.post("watching", self.watching.watching())
@@ -574,6 +577,13 @@ class Brain:
         if self.seen_hits and time.time() - self.seen_at < 300 and not busy and (m := re.fullmatch(
                 r"(?:open|show|bring up|go to) (?:it|that|that one|this one|the (\w+)(?: one)?)(?: please)?", t)):
             return await self.open_seen(m[1] or "first")
+        if self.agent_hold and time.time() - self.agent_hold[0] < 90 and not busy:
+            held, self.agent_hold = self.agent_hold, None
+            if re.match(r"(?:yes|yeah|yep|sure|ok(?:ay)?|go ahead|do it|send it|please|continue|carry on)\b", t) and \
+                    not re.search(r"\b(?:no|don't|do not|not|wait|stop)\b", t):
+                return await self.agent({"goal": held[1]}, held[2], approved=held[3])
+            if re.match(r"(?:no|nope|don't|do not|cancel|stop|wait|never ?mind|leave it)\b", t):
+                return await self.speak("Okay, I stopped there. The rest is yours.")
         if self.to_click and time.time() - self.to_click[0] < 60 and not busy:
             when, hwnd, x, y, name = self.to_click
             self.to_click = None
@@ -698,7 +708,7 @@ class Brain:
         elif intent["do"] in ("notes_start", "notes_stop", "notes_read"):
             return await getattr(self, intent["do"])(intent)
         elif intent["do"] in ("save_later", "saved_list", "saved_open", "saved_remove", "watch", "whatsapp",
-                              "recall_seen", "recall_at", "about_me"):
+                              "whatsapp_chat", "recall_seen", "recall_at", "about_me", "agent"):
             return await getattr(self, {"whatsapp": "whatsapp_check", "watch": "watch_mode"}.get(intent["do"], intent["do"]))(intent)
         elif intent["do"] == "activity":
             said, shown = self.activity_mod.report(self.activity, intent["day"], intent["what"], intent["week"])
@@ -1444,6 +1454,216 @@ class Brain:
                 return True
             await asyncio.sleep(0.15)
         return False
+
+    # Agent mode ----------------------------------------------------------------------------------
+
+    async def agent(self, intent: dict, history: list = None, approved: dict = None):
+        """Work toward a goal on the computer one step at a time: read the window, ask the model for the next
+        step, do it with a gliding mouse and typed keys. Moving the mouse or pressing Esc stops it."""
+        A, c, run = self.agent_mod, self.computer, self.loop.run_in_executor
+        goal, history = intent["goal"], list(history or [])
+        if self.ring is None:
+            self.ring = await run(None, A.Ring)
+        ring = self.ring
+        print(f"Agent: {goal!r}", flush=True)
+        if not history and A.SECRET_TEXT.search(goal):
+            return await self.speak("That needs a password or a code, and I never type those myself. I can get you "
+                                    "to the page, and you fill that part in.")
+        if not history:
+            self.post("reply", f"Working on it: {goal}\nMove the mouse or press Esc to stop me.", True)
+        c.escape_pressed()  # forget an Esc from before
+        started, last, repeats, said, pending_note = time.monotonic(), None, 0, None, None
+        parked = c.win32_cursor()
+
+        def taken_over():
+            now = c.win32_cursor()
+            if c.escape_pressed():
+                print("Agent: Esc pressed", flush=True)
+                return True
+            if abs(now[0] - parked[0]) + abs(now[1] - parked[1]) > 30:
+                print(f"Agent: the mouse moved from {parked} to {now}", flush=True)
+                return True
+            return False
+
+        try:
+            for n in range(len(history) + 1, A.MAX_STEPS + 1):
+                if time.monotonic() - started > A.MAX_SECONDS:
+                    return await self.speak("That's taking too long, so I stopped. Tell me the next part and "
+                                            "I'll carry on.")
+                if taken_over():
+                    return await self.speak("You took over, so I stopped.")
+                hwnd = self.aim()
+                if hwnd:
+                    title = c.title(hwnd)
+                    app, exe = await run(None, self.activity_mod.app_name, hwnd)
+                    site = self.activity_mod.site_of(title, app) if exe in self.activity_mod.BROWSERS else ""
+                    if why := self.watch.private(exe, title, site):
+                        return await self.speak(f"This looks like {why}, so I'll leave it to you.")
+                    elements = await asyncio.wait_for(
+                        self.on_ui(A.observe, hwnd, exe in self.activity_mod.BROWSERS), 20)
+                else:
+                    title, app, exe, elements = "the desktop", "Windows", "", []
+                screen = A.describe(title, app, elements)
+                if pending_note is not None and history:
+                    history[-1] += f" -> {A.changes(pending_note, (title, elements))}"
+                    pending_note = None
+                if approved:
+                    step, approved = approved, None
+                    element = next((e for e in elements if e["kind"] == step.get("_kind") and
+                                    e["name"] == step.get("_name")), None)
+                    if step["do"] in ("click", "type") and step.get("_name") and element is None:
+                        return await self.speak("That button isn't there any more, so I stopped.")
+                    sure = True
+                elif not history and (step := A.first_step(goal, title + " " + " ".join(
+                        e["value"] for e in elements[:1] if e["kind"] == "field"), self.apps.find)):
+                    element, sure = None, False
+                else:
+                    self.set("thinking")
+                    out = "".join([p async for p in self.models.think(self.http, A.prompt(goal, history, screen),
+                                                                       limit=120, fmt="json")])
+                    step = A.parse(out)
+                    element = elements[step["id"] - 1] if 0 < step.get("id", 0) <= len(elements) else None
+                    if step["do"] == "type" and element is None:  # typing where the cursor is
+                        element = next((e for e in elements if e["focused"] and e["kind"] in ("field", "dropdown")),
+                                       None)
+                    if step["do"] == "click" and element is None:
+                        history.append(f"click {step.get('id')} -> there is no such number in the list")
+                        continue
+                    sure = False
+                print(f"Agent step {n}: {step}", flush=True)
+                if step["do"] == "done":
+                    said = step.get("say") or "Done."
+                    self.post("mood", "happy")
+                    return await self.speak(said)
+                if step["do"] == "fail":
+                    return await self.speak(step.get("say") or "I couldn't finish that one. Could you do that part?")
+                if A.secret(step, element):
+                    return await self.speak("That needs a password or a code, and I never type those. "
+                                            "Could you fill that part in?")
+                if last and A.same(step, last) and history and re.search(r"now showing|window is now", history[-1]):
+                    self.post("mood", "happy")  # it wants to redo a step that worked: it has nothing left to do
+                    return await self.speak("That's done.")
+                if not sure and (ask := A.risky(step, element)):
+                    if element:
+                        step["_kind"], step["_name"] = element["kind"], element["name"]
+                    self.agent_hold = (time.time(), goal, history, step)
+                    return await self.speak(f"Should I {ask}?")
+                if last and A.same(step, last):
+                    repeats += 1
+                    if repeats >= 2:
+                        return await self.speak("I keep trying the same thing and it isn't working, so I stopped.")
+                else:
+                    repeats = 0
+                last = step
+                words = A.told(step, element)
+                self.post("heard", f"Step {n}: {words}")
+                try:
+                    result = await self.agent_do(step, element, hwnd, ring)
+                except Exception as exc:  # the window closed under us, a key it didn't know...
+                    print(f"Agent step failed: {exc!r}", flush=True)
+                    result = "that didn't work"
+                parked = c.win32_cursor()
+                if result == "stopped":
+                    return await self.speak("You took over, so I stopped.")
+                if result:
+                    history.append(f"{words} -> {result}")
+                else:
+                    history.append(words)
+                    pending_note = (title, elements)  # how it went shows on the next read
+                await asyncio.sleep(0.9 if step["do"] in ("click", "type", "press") else 0.3)
+            return await self.speak("I've done fifteen steps and I'm not there yet, so I stopped to check with you.")
+        except asyncio.TimeoutError:
+            return await self.speak("That window is taking too long to read, so I stopped.")
+        finally:
+            ring.hide()
+
+    async def agent_do(self, step: dict, element, hwnd, ring) -> str:
+        """Do one step. Returns "" when it went fine, "stopped" when you took over, or what went wrong."""
+        A, c, run = self.agent_mod, self.computer, self.loop.run_in_executor
+        do = step["do"]
+        if do in ("click", "type") and element:
+            if hwnd:
+                await run(None, c.bring, hwnd)
+            if not (do == "type" and element["focused"]):
+                if not await run(None, c.glide, element["x"], element["y"], ring):
+                    return "stopped"
+                why = await run(None, c.press_here, hwnd, element["x"], element["y"])
+                if why and element.get("control") is not None:  # Maya's own window is on top of it: press it by name
+                    why = "" if await self.on_ui(self.agent_press, element["control"]) else why
+                if why:
+                    return f"couldn't click it ({why})"
+                ring.click()
+                await asyncio.sleep(0.35)
+            if do == "click":
+                return ""
+        if do == "type":
+            if element and element["value"]:
+                await run(None, c.press, ["ctrl", "a"])  # replace what's in the box
+            n = await run(None, c.type_keys, step["text"], c.escape_pressed)
+            if n < len(step["text"]):
+                return "stopped"
+            if step["enter"]:
+                await asyncio.sleep(0.2)
+                await run(None, c.press, ["enter"])
+            return ""
+        if do == "press":
+            try:
+                await run(None, c.press, A.keys_of(step["keys"]))
+            except ValueError:
+                return f"there's no key called {step['keys']}"
+            return ""
+        if do == "scroll":
+            if hwnd:
+                l, t, r, b = c.window_box(hwnd)
+                if not await run(None, c.glide, (l + r) // 2, (t + b) // 2, ring):
+                    return "stopped"
+            await run(None, c.scroll, 5 if step.get("where") == "up" else -5)
+            return ""
+        if do == "open":
+            found = await run(None, self.apps.find, str(step.get("app", "")))
+            if not found:
+                return f"there's no app called {step.get('app')}"
+            before = c.foreground()
+            await run(None, self.tasks.Apps.launch, found[0], found[2])
+            return "" if await self.wait_for_window(before, 10) else "it didn't open"
+        if do == "go":
+            url = str(step.get("url", "")).strip()
+            if not url:
+                return "no address"
+            if not re.match(r"https?://", url):
+                url = "https://" + url
+            _, exe = await run(None, self.activity_mod.app_name, hwnd) if hwnd else ("", "")
+            if exe in self.activity_mod.BROWSERS:  # in the browser that's open: the address bar, typed
+                await run(None, c.press, ["ctrl", "l"])
+                await asyncio.sleep(0.25)
+                await run(None, c.type_keys, url, c.escape_pressed)
+                await run(None, c.press, ["enter"])
+                await asyncio.sleep(1.5)
+                return ""
+            before = c.foreground()
+            await run(None, c.open_url, url)
+            return "" if await self.wait_for_window(before, 10) else ""
+        if do == "wait":
+            await asyncio.sleep(2)
+            return ""
+        return "nothing to do"
+
+    @staticmethod
+    def agent_press(control) -> bool:
+        for getter, act in (("GetInvokePattern", "Invoke"), ("GetSelectionItemPattern", "Select"),
+                            ("GetTogglePattern", "Toggle")):
+            try:
+                pattern = getattr(control, getter)()
+                if pattern:
+                    getattr(pattern, act)()
+                    return True
+            except Exception:
+                continue
+        try:
+            control.SetFocus()
+            return True
+        except Exception:
+            return False
 
     # Files ---------------------------------------------------------------------------------------
 

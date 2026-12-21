@@ -44,6 +44,8 @@ def clean(text: str) -> str:
 def understand(text: str) -> dict:
     """What kind of request this is: open, remind, list, cancel or chat."""
     t = clean(text)
+    if a := agent_request(t):
+        return a
     if c := companion_request(t, text):
         return c
     if re.fullmatch(r"remind me (?:of |about )?(?:my|the|all my|all the) (?:pending )?" + LIST, t):
@@ -1485,6 +1487,24 @@ def whatsapp_chat(core: str):
             if re.search(r"\b(?:whatsapp|messages|chats|unread)\b", m[n]):
                 continue
             return {"do": "whatsapp_chat", "name": m[n].strip(), "ask": asked(m[q])}
+    return None
+
+
+AGENT_START = (r"(?:agent(?: mode)?|autopilot|(?:start |use |switch to |go into )?agent mode|take (?:over|control)"
+               r"(?: of (?:the |my )?(?:computer|laptop|mouse|screen))?|use (?:the )?(?:mouse|keyboard)(?: and (?:the )?"
+               r"(?:mouse|keyboard))?|(?:do|handle) (?:it|this|that) (?:yourself|on your own|for me)|on your own|by yourself)")
+AGENT_END = r"(?:,? (?:on your own|by yourself|yourself|using (?:the )?mouse(?: and keyboard)?|in agent mode))"
+
+
+def agent_request(t: str):
+    """Agent mode: "agent, search YouTube for lofi music", "take over and ...", "... on your own"."""
+    core = re.sub(LEAD, "", t).strip(" .,!?")
+    if (m := re.fullmatch(AGENT_START + r"(?:,|:| and| to| then)? (.{4,})", core)) and \
+            not re.fullmatch(r"(?:do|handle|finish) (?:it|this|that)(?: for me)?", m[1].strip(" ,.")):
+        return {"do": "agent", "goal": m[1].strip(" ,.")}
+    if m := re.fullmatch(r"(.{4,}?)" + AGENT_END, core):
+        if not re.match(r"(?:i|i'm|i am|we|you|it|he|she|they)\b|(?:do|handle|finish) (?:it|this|that)$", m[1]):  # "I did it by myself" isn't a request
+            return {"do": "agent", "goal": m[1].strip(" ,.")}
     return None
 
 

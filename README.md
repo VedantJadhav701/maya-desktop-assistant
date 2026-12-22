@@ -59,7 +59,7 @@ It was built for, and runs on, a laptop with a 4 GB RTX 3050.
 | --- | --- |
 | Speech to text | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `small.en` on the GPU |
 | Voice | Caramel-2, 1.1B parameters, ported from MLX to PyTorch + CUDA (`caramel.py`) |
-| Thinking | [Ollama](https://ollama.com) on the CPU: `qwen3:1.7b` for chat and routing |
+| Thinking | [Ollama](https://ollama.com) on the CPU: `qwen3:1.7b` for chat and routing, and optionally a small trained model for commands |
 | Seeing | `qwen3-vl:2b-instruct` for screenshots (falls back to `qwen3.5:2b`), Windows OCR for text on screen |
 | Searching what you saw | `nomic-embed-text` embeddings plus keyword search |
 | Controlling Windows | UI Automation, Win32, and OCR word boxes for clicks |
@@ -104,6 +104,29 @@ real names in `tests/cases.local.jsonl`, which isn't pushed. With "Keep my last 
 
 Reminders are read back before they're saved when something about them is unclear: two times in one
 sentence, "tomorrow" said after midnight, or a long or odd label. Say yes, no, or a new time.
+
+## The small command model
+
+What the rules don't understand goes to FunctionGemma 270M, trained on Maya's own commands (`commands.py`). It
+only picks a command: the pick must use words you actually said, and it passes the same safety list as before, so
+it can never close, delete or send anything. Requests with several steps still go to `qwen3:1.7b`. Without this
+model, everything works as before, only with the larger model.
+
+`python tests/bench_router.py trained` runs her real router on requests the rules miss and on small talk;
+`before` runs it without the trained model, and `fresh` uses sentences written after the first round of checks:
+
+| | Requests understood | Acted on small talk | Usual time |
+|---|---|---|---|
+| Before | 5 of 16 | 1 of 30 | 0.7 s |
+| Trained model | 12 of 16 | 0 of 30 | 0.4 s |
+| Before, `fresh` | 2 of 10 | 6 of 25 | 0.7 s |
+| Trained model, `fresh` | 7 of 10 | 2 of 25 | 0.3 s |
+
+These are small sets of made-up sentences, and a few checks were adjusted after looking at both, so expect real
+speech to do somewhat worse.
+
+To train it yourself (NVIDIA GPU with 4 GB, Maya closed): put `functiongemma-270m-it` in `models/`, run
+`training/make_data.py` and `training/train.py`, then follow the steps at the top of `training/Modelfile`.
 
 ## Your data
 

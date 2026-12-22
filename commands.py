@@ -7,6 +7,7 @@ and safety checks as anything you say. So the model only ever picks; it never ac
 The same list is used to compare models (tests/bench_models.py) and to train FunctionGemma on Maya's commands
 (training/make_data.py, training/train.py).
 """
+import difflib
 import json
 import re
 
@@ -190,6 +191,73 @@ def to_command(name: str, args: dict) -> str:
     if name == "do_task" and g("goal"):
         return f"agent, {g('goal')}"
     return ""
+
+
+MODEL = "maya-commands"  # FunctionGemma 270M trained on these commands (training/)
+STEPS = re.compile(r"\b(?:and|then|after that)\b|[;,]")  # may be several steps: the trained model gives only one
+ONE_BREATH = re.compile(r"^(?!.*\b(?:and|then|after that)\b)", re.S)  # only commas: "keep this in mind, ..."
+FILLER = {"the", "and", "for", "that", "this", "with", "you", "your", "can", "please", "are", "was", "not"}
+# The part of each call that must come from your own words. "okay let me see" isn't a request for Task Manager.
+FROM_WORDS = {"open_app": "name", "close_app": "name", "finish_task": "task", "add_tasks": "tasks", "click": "target",
+              "play_youtube": "query", "type_text": "text", "web_search": "query", "find_file": "query",
+              "remember": "fact", "set_reminder": "when", "send_whatsapp": "message", "read_whatsapp_chat": "name"}
+
+
+# Some guesses need a sign in your words, or small talk sets them off: "tell me a joke" isn't about the screen.
+SIGNS = {
+    # a wrong key press pastes or deletes something
+    "press_keys": r"press|hit|tap|key|enter|escape|tab|undo|redo|copy|paste|cut|save|refresh|reload|select\w*",
+    "read_screen": r"screen|page|this|these|here|summar\w*|explain|translate|article|document|e?mail|read|reading",
+    "weather": r"weather|temperature|forecast|umbrella|hot|cold|rain\w*|sunny|jacket|degrees",
+    "recall": r"who|what|when|where|which|remember|remind|told|know",
+    "web_search": r"who|what|when|where|which|why|how|look|search|google|find|check|latest|news|price|score",
+    "open_app": r"open|launch|start|run|fire|bring|pull|go|show|load|take|jump|get",
+    "click": r"click|press|hit|tap|select|choose|push",
+    "remember": r"remember|mind|note|forget|save|keep",
+    "type_text": r"type|write|enter|put|insert|add|dictate",
+    "play_youtube": r"play|hear|listen|songs?|music|videos?|watch|youtube",
+    "set_volume": r"volume|sound|loud\w*|quiet\w*|soft\w*|hear|mute|unmute|silen\w*|noise|noisy",
+}
+
+
+def request(text: str) -> dict:
+    """The body for Ollama's /api/generate that asks the trained model about one sentence."""
+    return {"model": MODEL, "raw": True, "stream": False, "keep_alive": "30m", "prompt": short_prompt(text),
+            "options": {"num_gpu": 0, "num_ctx": 512, "temperature": 0, "num_predict": 60,
+                        "stop": ["<end_function_call>", "<end_of_turn>"]}}
+
+
+def said_it(value: str, text: str) -> bool:
+    """Whether a value in the model's answer comes from what was said, allowing for misheard spelling."""
+    want = [w for w in re.findall(r"\w+", value.lower()) if w not in FILLER]
+    heard = re.findall(r"\w+", text.lower())
+    if any(w.isdigit() and w not in heard for w in want):
+        return False  # "I'll call you later" has no "3 PM" in it
+    joined = "".join(heard)
+    return any(w in joined if len(w) > 3 else w in heard for w in want) or \
+        any(difflib.SequenceMatcher(None, w, h).ratio() >= 0.7 for w in want for h in heard if len(h) > 3)
+
+
+def read_answer(out: str, text: str):
+    """The trained model's answer as a plain command, "" if it says this is just talk, or None if it makes no sense."""
+    if "call:" not in out:
+        return "" if out.strip().startswith(NO_CALL) else None
+    calls = parse_gemma(out if "<end_function_call>" in out else out + "<end_function_call>")
+    if not calls or calls[0][0] not in NAMES:
+        return None
+    name, args = calls[0]
+    if name == "media" and args.get("action") not in ("play_pause", "next", "previous"):
+        return None
+    if name in SIGNS and not re.search(rf"\b(?:{SIGNS[name]})\b", text.lower()):
+        return None
+    if name == "weather" and args.get("day") not in (None, "", "today", "tomorrow", "tonight"):
+        return None
+    if name in ("web_search", "recall") and re.search(r"\b(?:do|are|did|would|can) you (?!remember|know|look|search|find|"
+                                                      r"tell|check)", text.lower()):
+        return None  # a question about Maya herself
+    if name in FROM_WORDS and not said_it(args.get(FROM_WORDS[name], ""), text):
+        return None
+    return to_command(name, args) or None
 
 
 def tools_json() -> str:

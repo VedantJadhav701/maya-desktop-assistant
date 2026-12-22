@@ -44,6 +44,7 @@ HISTORY_IDLE = 600  # after 10 quiet minutes, small talk starts fresh
 SLEPT = timedelta(minutes=3)  # a longer gap in the clock means the laptop slept; shorter naps get no hello
 VOICED_FRAMES = 8  # at least a quarter second of voice, so a click or a cough isn't a request
 from tasks import PHANTOMS  # what Whisper writes when it hears only noise
+import commands as maya_commands  # what the trained model may ask for
 import followup  # "add it to my tasks": what "it" means
 EXAMPLES = ("Say \u201copen Notepad\u201d, \u201cnew tab\u201d, \u201cstart typing\u201d, "
             "\u201csummarize this\u201d, \u201cclick send\u201d, or ask me something.")
@@ -866,7 +867,7 @@ class Brain:
             return await self.my_words(intent)
         elif intent["do"] == "chat" and self.web_follow_up(t):
             return await self.web_answer(text, text)
-        elif intent["do"] == "chat" and not routed and self.may_be_command(t):
+        elif intent["do"] == "chat" and not routed and len(t.split()) <= 25:
             commands = await self.route(text)
             if len(commands) > 1:
                 return await self.run_steps(commands)
@@ -1580,7 +1581,7 @@ class Brain:
                               r"stop|line|paragraph)\b")
     # The model may only ask for things that are easy to take back: never close, lock, forget or clear.
     ROUTABLE = {"weather", "web_answer", "open", "switch", "keys", "media", "window", "web", "find", "type", "type_mode", "screen", "volume", "look",
-                "remind", "todo_list", "list", "file", "remember", "recall", "click"}
+                "remind", "todo_list", "list", "file", "remember", "recall", "click", "youtube"}
     RISKY_KEYS = (["ctrl", "w"], ["win", "l"], ["alt", "f4"])
     # Requests that read like two steps but are one: "open YouTube and play X", "check WhatsApp and any calls"
     WHOLE = {"youtube", "whatsapp", "whatsapp_chat", "remind", "agent", "voice_log", "recall_seen", "web_answer",
@@ -1591,9 +1592,40 @@ class Brain:
         misheard command."""
         return 1 <= len(t.split()) <= 25 and not self.QUESTION.match(t) and bool(self.COMMAND_WORD.search(t))
 
+    def safe(self, command: str) -> bool:
+        """Whether a model may ask for this."""
+        i = self.tasks.understand(command)
+        if i["do"] == "screen" and i["how"] == "rewrite":
+            return False  # rewriting replaces your text: only when you clearly asked
+        return i["do"] in self.ROUTABLE and i.get("keys") not in self.RISKY_KEYS
+
+    async def trained_route(self, text: str):
+        """What the trained model makes of it: a command, "" for just talk, or None if it can't help."""
+        from assistant import OLLAMA
+        try:
+            async with self.http.post(f"{OLLAMA}/api/generate", json=maya_commands.request(text)) as r:
+                if r.status != 200:  # not installed: the chat model does it, as before
+                    return None
+                return maya_commands.read_answer((await r.json()).get("response", ""), text)
+        except Exception as exc:
+            print(f"Trained router failed: {exc!r}", flush=True)
+            return None
+
     async def route(self, text: str) -> list:
-        """Ask the local model what a request the rules didn't understand means, as commands they do know."""
+        """Ask a local model what a request the rules didn't understand means, as commands they do know. The small
+        trained model answers first; the chat model is asked about several steps, or if that one makes no sense."""
         started = time.time()
+        likely = self.may_be_command(self.tasks.clean(text))
+        if maya_commands.STEPS.search(text) and (likely or not maya_commands.ONE_BREATH.search(text)):
+            line = None  # several steps, or a story: the trained model would pick one piece of it
+        else:
+            line = await self.trained_route(text)
+            print(f"Router (trained): {text!r} -> {line if line else 'just talk' if line == '' else 'no idea'} "
+                  f"({time.time() - started:.1f}s)", flush=True)
+        if line is not None:
+            return [line] if line and self.safe(line) else []
+        if not likely:
+            return []
         messages = [{"role": "system", "content": ROUTER}, {"role": "user", "content": text}]
         try:
             out = "".join([p async for p in self.models.think(self.http, messages, limit=80, fmt="json")])
@@ -1608,13 +1640,7 @@ class Brain:
         commands = ["press enter" if re.fullmatch(r"type\s*(?:\\n|\n)+", c) else c for c in commands]
         if re.search(r"\b(?:here|in here|right here|this app|this window|this one)\b", self.tasks.clean(text)):
             commands = [c for c in commands if self.tasks.understand(c)["do"] != "open"]  # "here": the app in front
-        def safe(c):
-            i = self.tasks.understand(c)
-            if i["do"] == "screen" and i["how"] == "rewrite":
-                return False  # rewriting replaces your text: only when you clearly asked
-            return i["do"] in self.ROUTABLE and i.get("keys") not in self.RISKY_KEYS
-
-        known = [c for c in commands if safe(c)]
+        known = [c for c in commands if self.safe(c)]
         print(f"Router: {text!r} -> {commands} ({time.time() - started:.1f}s)", flush=True)
         return known if len(known) == len(commands) else []
 

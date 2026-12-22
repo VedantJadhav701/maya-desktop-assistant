@@ -1,0 +1,8 @@
+# After training/train.py, turn the result into one file with llama.cpp, then give it to Ollama:
+#   python llama.cpp/convert_hf_to_gguf.py models/maya-commands --outtype q8_0 --outfile models/maya-commands.gguf
+#   ollama create maya-commands -f training/Modelfile
+FROM ../models/maya-commands.gguf
+TEMPLATE {{ .Prompt }}
+PARAMETER temperature 0
+PARAMETER stop <end_function_call>
+PARAMETER stop <end_of_turn>

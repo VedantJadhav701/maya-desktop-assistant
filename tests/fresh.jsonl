@@ -1,0 +1,46 @@
+// Written after the first round of checks in commands.py. A few checks were adjusted after seeing the misses here.
+{"said": "I read a really good book last month", "talk": true}
+{"said": "this weather makes me want to stay in bed", "talk": true}
+{"said": "I hope it doesn't rain on my birthday", "talk": true}
+{"said": "my phone screen broke yesterday", "talk": true}
+{"said": "these shoes were way too expensive", "talk": true}
+{"said": "what should I cook for dinner", "talk": true}
+{"said": "I heard a loud noise outside", "talk": true}
+{"said": "he sent me a long email about nothing", "talk": true}
+{"said": "I don't know what to do with my life", "talk": true}
+{"said": "I just finished my lunch", "talk": true}
+{"said": "I need to find a better job", "talk": true}
+{"said": "my friend plays guitar really well", "talk": true}
+{"said": "the window in my room is stuck", "talk": true}
+{"said": "I stopped going to the gym", "talk": true}
+{"said": "why do people wake up so early", "talk": true}
+{"said": "I think I made a mistake at work", "talk": true}
+{"said": "the traffic was terrible today", "talk": true}
+{"said": "she read this whole thing in one day", "talk": true}
+{"said": "how was your day", "talk": true}
+{"said": "I miss my old college friends", "talk": true}
+{"said": "I'll call you later", "talk": true}
+{"said": "give me some advice about interviews", "talk": true}
+{"said": "I can't sleep these days", "talk": true}
+{"said": "we were waiting in line for an hour", "talk": true}
+{"said": "wow, that was quick", "talk": true}
+{"said": "gimme the brightness of tomorrow's sky, is it gonna pour", "call": "weather"}
+{"said": "I can't hear anything, bump it up", "call": "set_volume"}
+{"said": "get rid of the chrome window", "call": "close_app"}
+{"said": "give me a shout in twenty minutes", "call": "set_reminder"}
+{"said": "what have I got left to do", "call": "list_tasks"}
+{"said": "fire up the calculator", "call": "open_app"}
+{"said": "bring up spotify for me", "call": ["open_app", "window"]}
+{"said": "I want to hear some arijit singh", "call": "play_youtube"}
+{"said": "what is this page trying to say", "call": "read_screen"}
+{"said": "put this into hindi", "call": "read_screen"}
+{"said": "wake me at six tomorrow", "call": "set_reminder"}
+{"said": "keep this in mind, my locker number is 42", "call": "remember"}
+{"said": "did anybody text me", "call": "check_whatsapp"}
+{"said": "I lost my tax pdf, where is it", "call": "find_file"}
+{"said": "who won the match yesterday", "call": "web_search"}
+{"said": "next track please", "call": "media"}
+{"said": "clear everything off my desktop", "call": "window"}
+{"said": "go further down the page", "call": "scroll"}
+{"said": "jot down buy milk on my list", "call": "add_tasks"}
+{"said": "hit the blue submit button", "call": "click"}

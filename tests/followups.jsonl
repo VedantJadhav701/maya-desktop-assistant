@@ -1,0 +1,16 @@
+// Follow-ups: what was just said, then words that point back at it. do: what the rewritten request should be;
+// has: words the rewrite must contain; "rewrite": false means the words must be left alone.
+{"context": [["add call the bank to my tasks", "Okay, I added call the bank to your tasks."]], "said": "and remind me about it at 5 pm", "do": "remind", "has": "bank"}
+{"context": [["what's the weather in Pune tomorrow", "Tomorrow in Pune it will be rainy, around 24 degrees."]], "said": "remind me about that at 8 am", "do": "remind", "has": "weather"}
+{"context": [["look up when the IPL final is", "The IPL final is on May 31st at Ahmedabad."]], "said": "add that to my tasks", "do": "todo_add", "has": "ipl"}
+{"context": [["play kesariya on youtube", "Playing Kesariya on YouTube."]], "said": "play it again", "do": "youtube", "has": "kesariya"}
+{"context": [["read my chat with Sam on whatsapp", "Sam said: are we meeting at 6?"]], "said": "tell him yes see you at 6", "do": "wa_send", "has": "sam"}
+{"context": [["remind me at 6 to call mom", "Okay, I'll remind you to call mom at six in the evening."]], "said": "add it to my tasks too", "do": "todo_add", "has": "mom"}
+{"context": [["what's on my screen", "It's an email from the landlord about the rent going up from April."]], "said": "remind me about that tomorrow at 10", "do": "remind", "has": "rent"}
+{"context": [["who is the CEO of Google", "The CEO of Google is Sundar Pichai."]], "said": "remember that", "do": "remember", "has": "pichai"}
+{"context": [["open notepad", "Sure, I'm opening Notepad now."]], "said": "what time is it", "rewrite": false}
+{"context": [["summarize this", "It's an article about electric cars getting cheaper in India this year."]], "said": "remind me about this at 6", "rewrite": false}
+{"context": [["summarize this", "It's a page about solar panels and their cost."]], "said": "translate this to hindi", "rewrite": false}
+{"context": [["add buy milk to my tasks", "Okay, I added buy milk to your tasks."]], "said": "how are you", "rewrite": false}
+{"context": [["play arijit singh on youtube", "Playing Arijit Singh songs on YouTube."]], "said": "close it", "rewrite": false}
+{"context": [["add finish the report to my tasks", "Okay, I added finish the report to your tasks."]], "said": "scratch that", "rewrite": false}

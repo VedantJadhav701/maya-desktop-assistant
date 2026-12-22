@@ -44,6 +44,7 @@ HISTORY_IDLE = 600  # after 10 quiet minutes, small talk starts fresh
 SLEPT = timedelta(minutes=3)  # a longer gap in the clock means the laptop slept; shorter naps get no hello
 VOICED_FRAMES = 8  # at least a quarter second of voice, so a click or a cough isn't a request
 from tasks import PHANTOMS  # what Whisper writes when it hears only noise
+import followup  # "add it to my tasks": what "it" means
 EXAMPLES = ("Say \u201copen Notepad\u201d, \u201cnew tab\u201d, \u201cstart typing\u201d, "
             "\u201csummarize this\u201d, \u201cclick send\u201d, or ask me something.")
 
@@ -236,6 +237,7 @@ class Brain:
         self.loop = self.session = self.app = None
         self.ready, self.state = False, "loading"
         self.pending = None  # a reminder that is waiting for its time
+        self.turns, self.turned_at, self.replies = [], 0.0, []  # the last few (what you said, what Maya said)
         self.check_reminder = None  # (when, plan): a reminder read back to you, waiting for yes, no or a new time
         self.last_todo_add = 0.0  # when you last added a task: "and the second one is..." follows it
         self.fired, self.fired_at = None, 0.0  # the last reminder that went off, for "snooze"
@@ -446,7 +448,7 @@ class Brain:
         try:
             if typed:
                 self.post("heard", typed)
-                await self.handle(typed)
+                await self.handle_turn(typed)
                 return
             self.mic.start()
             self.player.feed(chime(self.player.rate))
@@ -488,7 +490,7 @@ class Brain:
                     self.post("reply", "Okay.", True)
                     break
                 started = time.monotonic()
-                await self.handle(text)
+                await self.handle_turn(text)
                 print(f"Handled in {time.monotonic() - started:.1f}s", flush=True)
                 follow = True
                 if self.stop_after:
@@ -601,6 +603,7 @@ class Brain:
                 if not re.search(r"\w", text):
                     continue
                 said.append(s.strip())
+                self.replies.append(s.strip())
                 self.post("reply", show or " ".join(said), fresh and len(said) == 1)
                 async for pcm in self.models.speak(text, VOICE, TONE):
                     if self.state != "speaking":
@@ -623,6 +626,32 @@ class Brain:
                 yield s
 
     # Understanding a request ----------------------------------------------------------------
+
+    async def handle_turn(self, text: str):
+        """Handle what you said, and keep it with Maya's reply: follow-ups like "add it to my tasks" need them."""
+        self.replies = []
+        try:
+            await self.handle(text)
+        finally:
+            if time.time() - self.turned_at > 300:
+                self.turns = []  # five quiet minutes: "it" can't mean anything from back then
+            self.turns = self.turns[-2:] + [(text, " ".join(self.replies))]
+            self.turned_at = time.time()
+
+    async def rewrite(self, text: str) -> str:
+        """The follow-up as a request that makes sense on its own, or "" if the model couldn't, or made things up."""
+        started = time.time()
+        try:
+            out = "".join([p async for p in self.models.think(self.http, followup.build(self.turns, text), limit=100,
+                                                              fmt="json", temperature=0)])
+        except Exception as exc:
+            print(f"Rewrite failed: {exc!r}", flush=True)
+            return ""
+        raw = followup.parse(out)
+        new = followup.check(raw, self.turns, text)
+        print(f"Rewrite: {text!r} -> {raw!r}{'' if new or not raw else ' (rejected: new words)'} "
+              f"({time.time() - started:.1f}s)", flush=True)
+        return new
 
     async def handle(self, text: str):
         tasks, t = self.tasks, self.tasks.clean(text)
@@ -686,6 +715,12 @@ class Brain:
                 r"(?:yes|yeah|yep|sure|ok(?:ay)?|please|go ahead|do it|add (?:them|those|these|it|all)|put them)\b", t) \
                 and not re.search(r"\b(?:no|don't|do not|not)\b", t):
             return await self.add_offered()
+        if not busy and self.turns and time.time() - self.turned_at < 300 and \
+                followup.needs_rewrite(t, (before := tasks.understand(text)), self.turns) and \
+                (new := await self.rewrite(text)) and tasks.clean(new) != t and \
+                followup.same_kind(before["do"], tasks.understand(new)["do"]):
+            text, t = new, tasks.clean(new)  # "add it to my tasks" -> "add call the bank to my tasks"
+            self.post("heard", text)
         if not busy and tasks.understand(text)["do"] not in self.WHOLE and (parts := tasks.steps(text)):
             return await self.run_steps(parts)
         return await self.handle_one(text)

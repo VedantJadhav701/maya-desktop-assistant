@@ -132,7 +132,11 @@ for answer, said, want in [("I have clicked.", "Yes, I have clicked.", True), ("
                            ("Message the team, we'll meet at ten.", "message on the team that we'll meet at ten", True),
                            ("Okay, I sent it.", "send that thing", True),
                            ("I'm sorry to hear you had a long day.", "I had a long day today", False),
-                           ("Hello! How are you?", "hello", False), ("I'm doing well, thank you.", "how are you", False),
+                           ("Hello! How are you?", "hello", False), ("Maya will message Sam at ten.", "you should message sam", True),
+                           ("Maya can see the chat, and she can message Sam.", "yeah, you can message to him", True),
+                           ("I'll message Sam now.", "text to sam", True), ("I'm Maya, your helper.", "who are you", False),
+                           ("Maya can open apps and play music.", "what can you do", False),
+                           ("I'll call you Sam from now on.", "call me sam", False), ("I'm doing well, thank you.", "how are you", False),
                            ("Try short sessions every day.", "how do I learn faster", False)]:
     if hollow(answer, said) != want:
         bad += 1

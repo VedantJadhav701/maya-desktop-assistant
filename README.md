@@ -48,7 +48,10 @@ It was built for, and runs on, a laptop with a 4 GB RTX 3050.
 - Tells you who's waiting for your reply, skipping "ok" and "thanks".
 - Notices meetings people mention.
 - Opens a chat or group by name and answers about it: "check the project group, what's left to do?"
-- It reads through Windows accessibility, the way a screen reader does, and never sends anything.
+- Writes messages: "message Sam that I'll be late", "reply to him that I'm on my way", "message here". "Him" is the
+  chat you have open, or the person you last talked about.
+- She reads every message she writes back to you, with the name of the chat, and sends it only after you say yes.
+- It reads through Windows accessibility, the way a screen reader does.
 
 **Look at the screen**
 - "Look at my screen" describes what's open, including pictures and charts, using a small vision model.
@@ -129,7 +132,8 @@ there, is the text in the box, did anything change? If typed text didn't arrive 
 still isn't right she says so, and a request with several steps stops there instead of going on in the wrong window.
 Where an app doesn't let its text be read, she can't tell, and stays quiet.
 
-`python tests/test_lessons.py` and `python tests/test_corrections.py` check the learning.
+`python tests/test_lessons.py` and `python tests/test_corrections.py` check the learning, and
+`python tests/test_messages.py` plays whole conversations about sending a message, against a pretend WhatsApp.
 
 ## Fitting on a 4 GB graphics card
 

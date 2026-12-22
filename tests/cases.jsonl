@@ -95,3 +95,16 @@
 {"said": "Start typing here.", "do": "type_mode"}
 {"said": "So check on whatsapp, what are my meetings pending.", "do": "whatsapp"}
 {"said": "send the file to Sam", "do": "model"}
+{"said": "reply to Rohan Acme AI that will be connecting at 10.30 am today", "do": "wa_send", "name": "rohan acme ai", "text": "We'll be connecting at 10.30 am today"}
+{"said": "you should message rohun that will connect at 10 30 a 10 30 p.m.", "do": "wa_send", "name": "rohun", "text": "We'll connect at 10:30 pm"}
+{"said": "So go on WhatsApp and message.", "do": "wa_send", "name": "", "text": ""}
+{"said": "message here.", "do": "wa_send", "name": "here", "text": ""}
+{"said": "Say to him like message Rohan that will connect at 10.30pm tonight.", "do": "wa_send", "name": "rohan", "text": "We'll connect at 10.30pm tonight"}
+{"said": "Yeah, you can see the screen and you can see this chat and you can message to him", "do": "wa_send", "name": "him", "text": ""}
+{"said": "So message him that will connect at 10.30 pm tonight.", "do": "wa_send", "name": "him", "text": "We'll connect at 10.30 pm tonight"}
+{"said": "send Rohan a message saying I'm late", "do": "wa_send", "name": "rohan", "text": "i'm late"}
+{"said": "open whatsapp and message Rohan that I'm late", "do": "wa_send", "name": "rohan", "text": "i'm late"}
+{"said": "reply to this email saying thanks", "do": "model"}
+{"said": "you should see a doctor", "do": "model"}
+{"said": "did you message him", "do": "model"}
+{"said": "remind me to reply to Rohan at 5 pm", "do": "remind"}

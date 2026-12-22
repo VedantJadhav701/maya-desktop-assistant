@@ -174,15 +174,26 @@ def read(now: datetime = None):
 
 
 def _flat(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", s.lower())
+    return re.sub(r"[\W_]", "", s.lower())  # letters of any alphabet: an empty name would match every chat
+
+
+def _bones(word: str) -> str:
+    """How a name sounds without its vowels, so "rekush" finds "Rakesh": both are "rks"."""
+    w = re.sub(r"([bcdgjkpst])h", r"\1", re.sub(r"[^a-z]", "", word.lower()).replace("ph", "f"))
+    return re.sub(r"(.)\1+", r"\1", w[:1] + re.sub(r"[aeiouyhw]", "", w[1:]))
 
 
 def best_chat(chats: list, said: str):
     """The chat whose name is closest to what was said ("design team" finds "Design Team 2026"), or None."""
     import difflib
-    want = _flat(re.sub(r"\b(?:group|chat|the|my|on|whatsapp)\b", " ", said, flags=re.I))
+    if exact := next((c for c in chats if c["name"] == said), None):
+        return exact
+    asked = re.sub(r"\b(?:group|chat|the|my|on|whatsapp)\b", " ", said, flags=re.I)
+    want = _flat(asked)
     if len(want) < 2:
         return None
+    spoken = _flat(asked.split()[0])
+    first = _bones(spoken)
     def score(c):
         have = _flat(c["name"])
         if not have:
@@ -192,6 +203,11 @@ def best_chat(chats: list, said: str):
         s = difflib.SequenceMatcher(None, want, have).ratio()
         if want in have or (len(have) >= 4 and have in want):
             s = max(s, 0.85)
+        if len(first) >= 3 and first in [_bones(w) for w in c["name"].split()]:
+            s = max(s, 0.7)
+        elif len(spoken) >= 4 and any(difflib.SequenceMatcher(None, spoken, _flat(w)).ratio() >= 0.8
+                                      for w in c["name"].split()):
+            s = max(s, 0.65)
         return s
     best = max(chats, key=score, default=None)
     return best if best and score(best) >= 0.62 else None

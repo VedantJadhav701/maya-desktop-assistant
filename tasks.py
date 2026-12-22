@@ -1112,6 +1112,8 @@ def steps(text: str):
         return None
     if any(understand(p)["do"] == "chat" for p in parts):
         return None
+    if re.search(r"whatsapp$", parts[0], re.I) and understand(text)["do"] == "wa_send":
+        return None  # "open WhatsApp and message Sam that...": sending does the opening
     return parts
 
 
@@ -1529,6 +1531,9 @@ class Words:
         out = text
         for a, b, word in sorted(changes, reverse=True):
             out = out[:a] + word + out[b:]
+        for word in {w for _, w in known} | {w for _, _, w in changes}:
+            if (end := re.search(r"[A-Z]{2,}$", word)) and word != end[0]:  # "Ackmi AI" for AcmeAI: it has its AI
+                out = re.sub(rf"\b{re.escape(word)}[ -]+{end[0]}\b", word, out)
         return out, known + [(text[a:b], w) for a, b, w in sorted(changes)]
 
 
@@ -1652,20 +1657,48 @@ def _as_said(text: str, original: str) -> str:
     return text
 
 
+# What people say on the way to the request: "you should message...", "go on WhatsApp and message...",
+# "say to him like, message...", "you can see this chat and you can message to him"
+SEND_LEAD = re.compile(
+    r"^(?:(?:yeah|yes|yep|sure|okay|ok|so|and|then|now|please|also|just)|you (?:can|should|could|must|have to|need to)"
+    r"(?= (?:just |also |please )?(?:message|msg|text|reply|respond|send|write|type|go|open|see))|"
+    r"i (?:want|need|would like) (?:you )?to|say (?:to )?(?:him|her|them)(?: like)?(?= (?:message|msg|text|reply)\b)|"
+    r"(?:go (?:on|to|in|into)|get on|open|use) (?:the |my )?whatsapp(?: app)?(?: and)?(?: then)?|"
+    r"see (?:the |this |my )?(?:screen|chat)(?: and)?) ")
+THEM = ("him", "her", "them", "here")  # who that is, only the chat on screen or the conversation can say
+NOT_A_CHAT = r"\b(?:e?mails?|comments?|posts?|tweets?|reviews?|questions?|errors?|tickets?|threads?|issues?|page|document|" \
+             r"pull request|messages|chats|whatsapp)\b"
+
+
+def say_time(text: str) -> str:
+    """Times as you'd write them: "10 30 p.m." -> "10:30 pm", "at 10 30 a 10 30 p.m." (a slip) -> "at 10:30 pm"."""
+    text = re.sub(r"\b(\d{1,2})[ :.]([0-5]\d)(?: ?[ap]\.?(?:m\.?)?)?,? (?=\1[ :.]\2\b)", "", text, flags=re.I)
+    return re.sub(r"\b(1[0-2]|[1-9]) ([0-5]\d) ?([ap])\.? ?m\b\.?", lambda m: f"{m[1]}:{m[2]} {m[3].lower()}m", text,
+                  flags=re.I)
+
+
 def whatsapp_send(core: str, original: str = ""):
     """"message Sam on WhatsApp saying I'll be late", "send a WhatsApp message to Mom", "text Sam that I'm here",
     "message on WhatsApp to Sam to wake me up at 6:30" (a request: "Please wake me up at 6:30")."""
     core = re.sub(r"\s*,\s*", " ", core)
-    core = re.sub(r"^you can ", "", core)
+    lead = ""
+    while m := SEND_LEAD.match(core):
+        lead, core = lead + m[0], core[m.end():]
     if re.fullmatch(r"(?:(?:press|hit) )?send(?: (?:it|this|that|(?:the |this |that |my )?(?:message|msg|text)))?(?: now)?", core):
         return {"do": "wa_send", "name": "", "text": "", "typed": True}  # what's already in the message box
     # "type a message on the design group that...", "message on design team group that..."
     core = re.sub(r"^(?:(?:send|write|drop|type|put|post)(?: a| an| the)? )?(message|msg|text) (?:on|in|to|into)(?: the| my| our)? "
                   r"(?=(?!whatsapp)[\w' .-]+? (?:group|chat)\b)", r"\1 ", core)
-    on_wa = bool(re.search(r"\b(?:on|in|via|over|through|using) whatsapp\b|\bwhatsapp (?:message|msg)\b", core))
+    on_wa = "whatsapp" in lead or \
+        bool(re.search(r"\b(?:on|in|via|over|through|using) whatsapp\b|\bwhatsapp (?:message|msg)\b", core))
     core = re.sub(r"\s*\b(?:on|in|via|over|through|using) whatsapp\b", "", core).strip()
     core = re.sub(r"^(?:send|write|drop)(?: a| an)?(?: whatsapp)? (?=message|msg|text)", "", core)
     core = re.sub(r"^(?:a |an )?whatsapp (?=message|msg)", "", core)
+    core = re.sub(r"^(?:send|write|drop) (?!an? |the |my |this |that |it )([\w' .-]{2,40}?) an? (?:whatsapp )?"
+                  r"(?:message|msg|text)\b", r"message \1", core)  # "send Sam a message saying..."
+    core = re.sub(r"^(?:reply|respond)(?: back)?(?= (?:that|saying)\b)", "message here", core)  # "reply that I'm late"
+    core = re.sub(r"^(?:reply|respond)(?: back)?(?: to)? (?=\w)", "message ", core)
+    core = re.sub(r"^(message|msg) (?:to |in |on )?(?:in here|this (?:chat|group|person|guy|one))\b", r"\1 here", core)
     if re.fullmatch(r"(?:message|msg|text)(?: someone| somebody)?", core):
         return {"do": "wa_send", "name": "", "text": ""} if on_wa or core else None
     name_ = r"((?!to\b|that\b|saying\b)[a-z][\w'.-]*(?: (?!to\b|that\b|saying\b|and\b)[a-z][\w'.-]*){0,2}?" \
@@ -1676,8 +1709,8 @@ def whatsapp_send(core: str, original: str = ""):
     if not m:
         return None
     name = re.sub(r"^(?:the|my|our)\s+|\s+(?:group|chat)$", "", m[1]).strip(" ,.")
-    if re.fullmatch(r"(?:this|that|it|these|those|them|something|me|someone|somebody|what|who|why|how|where|when|"
-                    r"which|is|are|us)", name) or re.search(r"\b(?:messages|chats|whatsapp)\b", name):
+    if re.fullmatch(r"(?:this|that|it|these|those|something|me|someone|somebody|what|who|why|how|where|when|"
+                    r"which|is|are|us)", name) or re.search(NOT_A_CHAT, name):
         return None
     if m[2]:
         text = _as_said(m[2], original).rstrip(".")
@@ -1693,7 +1726,7 @@ def whatsapp_send(core: str, original: str = ""):
             "Can you tell me " + said
     else:
         text = ""
-    return {"do": "wa_send", "name": name, "text": text}
+    return {"do": "wa_send", "name": name, "text": say_time(text)}
 
 
 def spoken_name(said: str) -> str:

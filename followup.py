@@ -92,6 +92,8 @@ def needs_rewrite(text: str, intent: dict, turns: list) -> bool:
     t = re.sub(r"\bthat (?=(?:i|we|you|he|she|they|it|the|my|our|your|there|will|this)\b)", " ", t)
     if intent.get("typed"):  # "send it": what's in the message box
         return False
+    if intent.get("do") == "wa_send" and not intent.get("text"):  # "message him": who that is, she looks up in WhatsApp
+        return False
     if not ON or not turns or not REFERS.search(t) or intent.get("do") in ABOUT_SCREEN or DUMMY.search(t):
         return False
     if intent.get("do") == "save_later":

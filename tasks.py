@@ -998,6 +998,21 @@ SCREEN_REF = re.compile(r"\b(?:this|that|these|those|here|screen|window|page|but
                         r"at the top|at the bottom)\b")
 
 
+# "type some essay about AI" asks for new writing; "type hello" gives the words themselves
+COMPOSE = re.compile(r"(type|write|draft|compose)(?: me| down| out| up)?\s+((?:an?|some)\s+(?:[\w-]+\s+){0,2}?"
+                     r"(?:essay|paragraph|article|story|poem|letter|e-?mail|speech|application|introduction|report|"
+                     r"caption|blog|post|review|script|lines|sentences|points)s?\s+(?:about|on|for|to|describing|"
+                     r"explaining|saying|asking|of)\s+.+)")
+COMPOSE_IN = re.compile(r"\s+(?:in|into|on)\s+(?:my |the |a |ms |microsoft )?(notepad|word|wordpad|google docs)$")
+
+
+def open_and_type(text: str):
+    """ "open notepad and type hello" -> ["open notepad", "type hello"], or None. """
+    m = re.search(r"\b(?:open|launch|start)\s+(?:up\s+)?([\w ]{2,30}?),?\s+(?:and|then)\s+(?:then\s+)?(?:type|write)[\s,:]+(.+)",
+                  text, re.I | re.S)
+    return [f"open {m[1]}", f"type {m[2].strip()}"] if m else None
+
+
 def computer_request(t: str, original: str = ""):
     core = re.sub(r"^(?:(?:so|okay|ok|and|now|hey|well|um|uh|i will|i'll|let's|lets|then)[, ]+)*", "", t)
     core = re.sub(r"^" + POLITE, "", core)
@@ -1005,6 +1020,9 @@ def computer_request(t: str, original: str = ""):
     if m := re.fullmatch(r"(?:start |begin |turn on )?(?:dictation|dictating|voice typing|typing mode)|"
                          r"(?:start|begin) typing(?: for me)?|take dictation|type (?:what|everything) i say", core):
         return {"do": "type_mode"}
+    if m := COMPOSE.fullmatch(core):
+        app = COMPOSE_IN.search(m[2])
+        return {"do": "compose", "what": COMPOSE_IN.sub("", m[2]), "app": app[1] if app else "", "typed": m[1] == "type"}
     if re.match(r"type\b", core):
         text = _from_original(original, "type")
         text = re.sub(r"^(?:out|in|this|the following|that)\b[\s:,]*", "", text, flags=re.I)
@@ -1385,6 +1403,7 @@ KNOWN_NAMES = {"chrome", "youtube", "whatsapp", "google", "gmail", "edge", "note
 GLUE = {"of", "the", "a", "an", "to", "in", "on", "at", "for", "and", "or", "is", "my", "your", "with", "from",
         # command words: "check Rahul" is not "Caramel"
         "check", "open", "close", "read", "show", "call", "play", "find", "search", "send", "tell", "ask", "save",
+        "are", "was", "were", "do", "does", "did", "have", "has",  # "Bikes are" is not "Kesariya"
         "start", "stop", "type", "click", "go", "message", "text", "reply", "write", "look", "see", "remind"}
 COMMON = set("""a an the and or but so of to in on at by for with from as is are was were be been am i you he she it we
     they me my your our their this that these those what which who how why when where there here then than not no yes

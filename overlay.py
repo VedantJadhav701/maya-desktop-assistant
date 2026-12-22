@@ -42,6 +42,8 @@ QUICK = {"keys", "volume", "media", "window", "switch", "open"}  # done on this 
 UNFINISHED = re.compile(r"\b(?:and|then|to|the|a|an|with|in|on|for|of|my|this|that|open)$")
 HISTORY_IDLE = 600  # after 10 quiet minutes, small talk starts fresh
 SLEPT = timedelta(minutes=3)  # a longer gap in the clock means the laptop slept; shorter naps get no hello
+UNSURE, UNSURE_SECONDS = -0.8, 4  # Whisper guessing at several seconds of sound: people talking nearby, a film.
+# Real requests scored -0.28 to -0.65, a conversation across the room -0.85 and lower.
 VOICED_FRAMES = 8  # at least a quarter second of voice, so a click or a cough isn't a request
 from tasks import PHANTOMS  # what Whisper writes when it hears only noise
 import commands as maya_commands  # what the trained model may ask for
@@ -92,6 +94,12 @@ REWRITE = """You rewrite text exactly as the user asks: fix it, shorten it, chan
 Reply with only the new text, ready to paste: no quotes, no tags, no notes, nothing before or after it.
 Keep the meaning, names and numbers, and keep the original language unless asked to translate.
 Don't add anything that wasn't there: no greeting, no sign-off, no thank you, no new sentences."""
+
+
+COMPOSE = """You write what the user asks for, ready to use as it is. Reply with only the text itself: no "here is",
+no notes, no markdown. Separate paragraphs with an empty line. Unless they ask for another length, an essay or article
+has 3 short paragraphs and an email or letter is under 100 words. Don't invent names, numbers, dates or
+reasons: if one is needed, write it in square brackets, like [name] or [reason]."""
 
 
 # ---- Sound in and out ----------------------------------------------------------------
@@ -471,7 +479,8 @@ class Brain:
                 early = text is not None
                 if not early:
                     text = await self.models.transcribe(audio)  # no hint words: on a noise, Whisper would say them
-                print(f"Heard: {text!r} ({len(audio) / 16000:.1f}s{', early' if early else ''})", flush=True)
+                sure = getattr(text, "sure", 0.0)
+                print(f"Heard: {text!r} ({len(audio) / 16000:.1f}s{', early' if early else ''}, sure {sure:.2f})", flush=True)
                 raw = text
                 text, fixed = self.words.fix(text)  # your own names, spelled your way
                 if self.watching["keep_voice"] and re.search(r"\w", raw):  # for tuning Maya's ears to your voice
@@ -480,6 +489,10 @@ class Brain:
                 if fixed:
                     print(f"Fixed words: {fixed}", flush=True)
                 if self.tasks.is_noise(text, len(audio) / 16000):
+                    text = ""
+                elif sure < UNSURE and len(audio) / 16000 >= UNSURE_SECONDS:
+                    print("Not acted on: too unsure of the words", flush=True)
+                    self.post("note", "I couldn't make that out, so I left it. Say it again if it was for me.")
                     text = ""
                 if not re.search(r"\w", text):
                     noises += 1
@@ -765,6 +778,9 @@ class Brain:
                 print(f"Opened {kind} {name} ({target})", flush=True)
                 self.post("mood", "happy")
                 return await self.speak(f"Sure, I'm opening {name} now.")  # short lines make the voice stumble
+            if not routed and (steps := tasks.open_and_type(text)) and \
+                    await self.loop.run_in_executor(None, self.apps.find, tasks.understand(steps[0]).get("name", "")):
+                return await self.run_steps(steps)
             if not routed and len(intent["name"].split()) > 1:  # "open notepad and write hello": several steps
                 commands = await self.route(text)
                 if commands and commands != [text]:
@@ -838,6 +854,10 @@ class Brain:
             return await self.cancel(text)
         elif intent["do"] in ("keys", "media", "window", "switch", "web", "find", "type", "type_mode", "click"):
             return await self.act(intent)
+        elif intent["do"] == "compose":
+            if intent["app"]:
+                return await self.run_steps([f"open {intent['app']}", f"type {intent['what']}"])
+            return await self.compose(intent["what"], into_window=routed or intent["typed"])
         elif intent["do"] == "screen" and intent["how"] == "ask" and intent["source"] == "auto" and \
                 self.web_follow_up(t) and not re.search(r"\b(?:screen|page|window|selected|selection|error|email|"
                                                         r"document|article|code|message)\b", t):
@@ -1304,6 +1324,46 @@ class Brain:
             self.post("note", "Stopped typing. You moved the mouse.")
         return n
 
+    async def compose(self, what: str, into_window: bool):
+        """Write something new, like an essay about AI: typed where your cursor is, a paragraph at a time while
+        the model is still writing. If you didn't say to type it, it goes on the clipboard instead."""
+        hwnd = self.aim() if into_window else None
+        self.set("thinking")
+        self.post("reply", f"Writing {what}\u2026", True)
+        done, buffer = "", ""
+        messages = [{"role": "system", "content": COMPOSE}, {"role": "user", "content": f"Write {what}."}]
+
+        async def put(piece):
+            nonlocal done
+            piece = re.sub(r"\*\*|__|^#+\s*", "", piece, flags=re.M)
+            done += piece
+            if hwnd and await self.type_into(hwnd, piece) < len(piece):
+                raise RuntimeError("the window I was typing into has gone")
+
+        try:
+            async for p in self.models.think(self.http, messages, limit=500):
+                buffer += p
+                while (cut := buffer.find("\n\n")) >= 0:
+                    piece, buffer = buffer[:cut + 2], buffer[cut + 2:]
+                    if piece.strip():
+                        await put(piece)
+            if buffer.count(" ") > 3 and not re.search(r"[.!?\"')]\s*$", buffer) and re.search(r"[.!?]\s", buffer):
+                buffer = buffer[:max(m.end() for m in re.finditer(r"[.!?](?=\s)", buffer))]  # cut off mid-sentence
+            if buffer.strip():
+                await put(buffer.rstrip())
+        except Exception as exc:
+            print(f"Writing failed: {exc!r}", flush=True)
+            if not done:
+                return await self.speak("Sorry, I couldn't write that just now.")
+            return await self.speak("I had to stop partway. What I wrote so far is there." if hwnd else
+                                    "I had to stop partway.", show=done[:700])
+        print(f"Wrote {len(done)} characters", flush=True)
+        self.post("mood", "happy")
+        if hwnd:
+            return await self.speak("Done, I've written it. Have a read, as I can get facts wrong.")
+        await self.loop.run_in_executor(None, self.computer.set_clipboard, done)
+        await self.speak("Done. It's on your clipboard, ready to paste.", show=done[:700])
+
     async def type_along(self, text: str):
         """Voice typing: each thing you say is typed where your cursor is, until you say stop typing."""
         tasks, t = self.tasks, self.tasks.clean(text)
@@ -1581,7 +1641,7 @@ class Brain:
                               r"stop|line|paragraph)\b")
     # The model may only ask for things that are easy to take back: never close, lock, forget or clear.
     ROUTABLE = {"weather", "web_answer", "open", "switch", "keys", "media", "window", "web", "find", "type", "type_mode", "screen", "volume", "look",
-                "remind", "todo_list", "list", "file", "remember", "recall", "click", "youtube"}
+                "compose", "remind", "todo_list", "list", "file", "remember", "recall", "click", "youtube"}
     RISKY_KEYS = (["ctrl", "w"], ["win", "l"], ["alt", "f4"])
     # Requests that read like two steps but are one: "open YouTube and play X", "check WhatsApp and any calls"
     WHOLE = {"youtube", "whatsapp", "whatsapp_chat", "remind", "agent", "voice_log", "recall_seen", "web_answer",
@@ -1628,7 +1688,8 @@ class Brain:
             return []
         messages = [{"role": "system", "content": ROUTER}, {"role": "user", "content": text}]
         try:
-            out = "".join([p async for p in self.models.think(self.http, messages, limit=80, fmt="json")])
+            out = "".join([p async for p in self.models.think(self.http, messages, limit=80, fmt="json",
+                                                               temperature=0)])
             data = json.loads(out)
         except Exception as exc:
             print(f"Router failed: {exc!r}", flush=True)

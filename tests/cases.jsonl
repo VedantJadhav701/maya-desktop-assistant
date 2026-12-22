@@ -84,3 +84,8 @@
 {"said": "remove everything from my tasks", "do": "todo_clear"}
 {"said": "click the send button", "do": "click", "name": "send"}
 {"said": "open notepad", "do": "open", "name": "notepad"}
+{"said": "type some essay about artificial intelligence", "do": "compose", "app": ""}
+{"said": "So, uh, write an essay about robots in notepad", "do": "compose", "app": "notepad"}
+{"said": "type hello world", "do": "type", "text": "hello world"}
+{"said": "type I wrote an essay on rain", "do": "type", "text": "i wrote an essay on rain"}
+{"said": "type my email to the bank failed", "do": "type", "text": "my email to the bank failed"}

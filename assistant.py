@@ -138,6 +138,11 @@ class SpeechDetector:
         return float(p[0, 0])
 
 
+class Heard(str):
+    """What Whisper wrote down, and how sure it was: near 0 is certain, below about -0.8 is mostly guessing."""
+    sure = 0.0
+
+
 class Models:
     """The voice and the ears share the GPU, so they take turns on one thread."""
 
@@ -172,7 +177,11 @@ class Models:
     def _transcribe(self, audio: np.ndarray, hint: str = None) -> str:
         segments, _ = self.whisper.transcribe(audio, language="en", beam_size=1, condition_on_previous_text=False,
                                               initial_prompt=hint)
-        return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6).strip()
+        kept = [s for s in segments if s.no_speech_prob < 0.6]
+        heard = Heard(" ".join(s.text.strip() for s in kept).strip())
+        if kept:  # long pieces count for more
+            heard.sure = sum(s.avg_logprob * (s.end - s.start) for s in kept) / max(0.1, sum(s.end - s.start for s in kept))
+        return heard
 
     async def transcribe(self, audio: np.ndarray, hint: str = None) -> str:
         """hint: words you expect to hear, so Whisper picks them over sound-alikes."""

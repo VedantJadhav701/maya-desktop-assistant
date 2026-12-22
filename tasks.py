@@ -29,7 +29,7 @@ OPEN = re.compile(WAKE_WORDS + POLITE + r"(open|launch|start|run|bring up|fire u
 # "open" anywhere, as Whisper can mishear the start: "we'll open the calculator"
 OPEN_ANYWHERE = re.compile(r"\b(open|launch)\s+(?:up\s+)?(.+)$")
 CLOSE = re.compile(WAKE_WORDS + POLITE + r"(close|quit|exit|shut down|kill)\s*(.*)$")
-BYE = re.compile(r"^(?:no,? )?(?:that's all|that is all|that's it|nothing|never ?mind|no thanks?|nope|bye|goodbye|"
+BYE = re.compile(r"^(?:no,? )?(?:that's all|that is all|that's it|nothing|never ?mind|no thanks?|nope|(?:ok(?:ay)? )?bye(?:[ -]?bye)?|goodbye|good ?night|"
                  r"go to sleep|stop|thanks?,? that's all|thank you,? that's all|i'm good|all good|cancel)\W*$")
 SNOOZE = re.compile(r"\b(snooze|later|remind me again|again in)\b")
 DONE = re.compile(r"^(?:ok(?:ay)?|got it|done|thanks?|thank you|cool|alright|all right|i did|i'm on it)\b")
@@ -1021,7 +1021,7 @@ def computer_request(t: str, original: str = ""):
     core = re.sub(r"^" + POLITE, "", core)
     core = re.sub(r"\s+(?:please|for me|now|right now|real quick|quickly)$", "", core).strip(" .,!?")
     if m := re.fullmatch(r"(?:start |begin |turn on )?(?:dictation|dictating|voice typing|typing mode)|"
-                         r"(?:start|begin) typing(?: for me)?|take dictation|type (?:what|everything) i say", core):
+                         r"(?:start|begin) typing(?: for me| here| now| in here)*|take dictation|type (?:what|everything) i say", core):
         return {"do": "type_mode"}
     if m := COMPOSE.fullmatch(core):
         app = COMPOSE_IN.search(m[2])
@@ -1656,24 +1656,33 @@ def whatsapp_send(core: str, original: str = ""):
     """"message Sam on WhatsApp saying I'll be late", "send a WhatsApp message to Mom", "text Sam that I'm here",
     "message on WhatsApp to Sam to wake me up at 6:30" (a request: "Please wake me up at 6:30")."""
     core = re.sub(r"\s*,\s*", " ", core)
+    core = re.sub(r"^you can ", "", core)
+    if re.fullmatch(r"(?:(?:press|hit) )?send(?: (?:it|this|that|(?:the |this |that |my )?(?:message|msg|text)))?(?: now)?", core):
+        return {"do": "wa_send", "name": "", "text": "", "typed": True}  # what's already in the message box
+    # "type a message on the design group that...", "message on design team group that..."
+    core = re.sub(r"^(?:(?:send|write|drop|type|put|post)(?: a| an| the)? )?(message|msg|text) (?:on|in|to|into)(?: the| my| our)? "
+                  r"(?=(?!whatsapp)[\w' .-]+? (?:group|chat)\b)", r"\1 ", core)
     on_wa = bool(re.search(r"\b(?:on|in|via|over|through|using) whatsapp\b|\bwhatsapp (?:message|msg)\b", core))
     core = re.sub(r"\s*\b(?:on|in|via|over|through|using) whatsapp\b", "", core).strip()
     core = re.sub(r"^(?:send|write|drop)(?: a| an)?(?: whatsapp)? (?=message|msg|text)", "", core)
     core = re.sub(r"^(?:a |an )?whatsapp (?=message|msg)", "", core)
     if re.fullmatch(r"(?:message|msg|text)(?: someone| somebody)?", core):
         return {"do": "wa_send", "name": "", "text": ""} if on_wa or core else None
-    name_ = r"((?!to\b|that\b|saying\b)[a-z][\w'.-]*(?: (?!to\b|that\b|saying\b|and\b)[a-z][\w'.-]*){0,2}?)"
+    name_ = r"((?!to\b|that\b|saying\b)[a-z][\w'.-]*(?: (?!to\b|that\b|saying\b|and\b)[a-z][\w'.-]*){0,2}?" \
+            r"(?:(?: (?!to\b|that\b|saying\b|and\b)[a-z][\w'.-]*){0,2} (?:group|chat))?)"
     m = re.fullmatch(r"(?:message|msg|text|ping|whatsapp) (?:to )?" + name_ + r"(?:" + SAYING + r"| to (.+))?", core)
     if not m and on_wa:
         m = re.fullmatch(r"(?:tell|ask) " + name_ + r"(?:" + SAYING + r"| (?=to |if |whether )(.+))", core)
     if not m:
         return None
-    name = re.sub(r"^(?:the|my)\s+", "", m[1]).strip(" ,.")
+    name = re.sub(r"^(?:the|my|our)\s+|\s+(?:group|chat)$", "", m[1]).strip(" ,.")
     if re.fullmatch(r"(?:this|that|it|these|those|them|something|me|someone|somebody|what|who|why|how|where|when|"
                     r"which|is|are|us)", name) or re.search(r"\b(?:messages|chats|whatsapp)\b", name):
         return None
     if m[2]:
         text = _as_said(m[2], original).rstrip(".")
+        if " that will " in f" {core} " and re.match(r"will\b", text, re.I):
+            text = "We'll" + text[4:]  # "that we'll connect" is heard as "that will connect"
     elif m[3]:  # "to wake me up at 6:30": what you want them to do, so ask them
         ask = re.sub(r"\bwake up me\b", "wake me up", m[3])
         said = _as_said(m[3], original).rstrip(".")
@@ -1831,6 +1840,9 @@ def companion_request(t: str, original: str = ""):
         return send
     if (chat := whatsapp_chat(core)):
         return chat
+    if (m := re.fullmatch(r"(?:check|read|look (?:at|in|on)|see|open)(?: on| in| at)?(?: my| the)? whatsapp" + WA_ASK, core)) \
+            and m[1] and len(m[1].split()) > 1:
+        return {"do": "whatsapp", "ask": m[1].strip(" ,.?")}  # "check WhatsApp, what meetings do I have"
     if re.search(r"\b(?:who|whom|anyone|anybody) (?:haven't|have not|didn't|did not|do i (?:need|have) to|should i|i "
                  r"(?:need|have|forgot) to|am i yet to) (?:i )?(?:reply|replied|respond|responded|answer|answered|get "
                  r"back)\b|\b(?:check|read|summari[sz]e) (?:my )?whatsapp\b|\b(?:what did i miss|anything (?:new|important))"

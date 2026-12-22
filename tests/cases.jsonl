@@ -89,3 +89,9 @@
 {"said": "type hello world", "do": "type", "text": "hello world"}
 {"said": "type I wrote an essay on rain", "do": "type", "text": "i wrote an essay on rain"}
 {"said": "type my email to the bank failed", "do": "type", "text": "my email to the bank failed"}
+{"said": "message on Orange design team group that we'll have a meeting at 10.30 pm today.", "do": "wa_send", "name": "orange design team", "text": "we'll have a meeting at 10.30 pm today"}
+{"said": "You can type message on the design team group that will connect at 10.30 pm today.", "do": "wa_send", "name": "design team", "text": "We'll connect at 10.30 pm today"}
+{"said": "Send Message", "do": "wa_send", "name": "", "text": ""}
+{"said": "Start typing here.", "do": "type_mode"}
+{"said": "So check on whatsapp, what are my meetings pending.", "do": "whatsapp"}
+{"said": "send the file to Sam", "do": "model"}

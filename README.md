@@ -115,6 +115,9 @@ your computer only):
 - "When I say work mode, open VS Code": a phrase of your own.
 - "Show my corrections", "forget that correction", "forget everything I taught you".
 
+When she has a guess she may not act on by herself, like closing an app, she asks: "Did you mean, close notepad?" Your
+yes does it and teaches her.
+
 If she understood you well the first time, one correction doesn't replace it, as you may have changed your mind; the
 second one does. A lesson only swaps the words, so she still asks before sending a message. When you retrain the
 command model, `training/make_data.py` adds what you taught her.

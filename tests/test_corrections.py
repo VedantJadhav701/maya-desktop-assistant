@@ -7,6 +7,7 @@ import contextlib
 import io
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -93,6 +94,49 @@ with contextlib.redirect_stdout(io.StringIO()):
 if got != (["open notbuk"], ["volume up", "mute"], False):
     bad += 1
     print("FAIL steps after a failure:", got)
+
+
+
+async def asks_what_you_meant(answers):
+    """The model's guess is one she may not act on: she asks first."""
+    with tempfile.TemporaryDirectory() as folder:
+        m = maya(folder)
+        real, did = Brain.handle, []
+        m.handle = lambda text: real(m, text)
+
+        async def one(text, routed=False):
+            if text == "get rid of notepad" and not routed:
+                m.meant = (time.time(), "close notepad", text)
+            else:
+                did.append(text)
+        m.handle_one = one
+        for a in answers:
+            await m.handle_turn(a)
+        return did, [(i["heard"], i["means"]) for i in m.lessons.items], m.spoke
+
+for answers, did, learned in [
+    (["get rid of notepad", "yes"], ["close notepad"], [("get rid of notepad", "close notepad")]),
+    (["get rid of notepad", "no, open calculator"], ["open calculator"], [("get rid of notepad", "open calculator")]),
+    (["get rid of notepad", "no", "open calculator"], ["open calculator"], [("get rid of notepad", "open calculator")]),
+    (["get rid of notepad", "what's the weather"], ["what's the weather"], []),
+]:
+    with contextlib.redirect_stdout(io.StringIO()):
+        got = asyncio.run(asks_what_you_meant(answers))
+    if got[:2] != (did, learned):
+        bad += 1
+        print(f"FAIL {answers}: {got}")
+
+from overlay import hollow  # noqa: E402
+
+for answer, said, want in [("I have clicked.", "Yes, I have clicked.", True), ("Put the blue one over there.", "put the blue one over there", True),
+                           ("Message the team, we'll meet at ten.", "message on the team that we'll meet at ten", True),
+                           ("Okay, I sent it.", "send that thing", True),
+                           ("I'm sorry to hear you had a long day.", "I had a long day today", False),
+                           ("Hello! How are you?", "hello", False), ("I'm doing well, thank you.", "how are you", False),
+                           ("Try short sessions every day.", "how do I learn faster", False)]:
+    if hollow(answer, said) != want:
+        bad += 1
+        print(f"FAIL hollow({answer!r}, {said!r}) should be {want}")
 
 print("corrections: all right" if not bad else f"corrections: {bad} wrong")
 sys.exit(1 if bad else 0)

@@ -38,7 +38,7 @@ WRONG = re.compile(rf"^{NO}*(?:that's|that is|that was|this is|it's|you're|you a
 TALK = re.compile(rf"^{NO}*(?:i (?:wasn't|was not|am not|'m not|'m not) (?:talking|speaking) to you|i wasn't asking you|"
                   rf"(?:i was|we were) (?:just|only) talking(?: to .{{1,30}})?|(?:that|it) (?:wasn't|was not) (?:for|to) you|"
                   rf"(?:that|it) wasn't a command)$")
-TEACH = re.compile(r"^(?:maya[\s,]+)?(?:from now on[\s,]+|next time[\s,]+)?(?:when(?:ever)?|if|every time) i say[\s,:]+(.+)$")
+TEACH = re.compile(r"^(?:.{1,40}?[\s,.]+)??(?:when(?:ever)?|if|every time) i say[\s,:]+(.+)$")
 LINK = re.compile(r"[\s,]+(?:it means|that means|i mean|this means|you should|you have to|you need to|i want you to|then|do this)[\s,:]+")
 MINE = r"(?:corrections?|lessons?)"
 LIST = re.compile(rf"^(?:(?:show|tell|read)(?: me)? )?(?:what (?:have|did) (?:you learn(?:ed)?|i (?:teach|taught) you|i taught you)"
@@ -86,7 +86,7 @@ def read(text: str) -> dict:
             when, do = rest[:i].strip(" ,'\""), rest[i:].strip(" ,'\"")
             if when and starts_command(do):
                 return {"kind": "teach", "when": when, "do": do}
-        return {"kind": "teach", "when": "", "do": ""}
+        return {"kind": "teach", "when": "", "do": ""} if re.match(r"(?:maya|from now on|next time|when|if|every)\b", t) else None
     if TALK.match(t):
         return {"kind": "talk"}
     if WRONG.match(t):

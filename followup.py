@@ -88,6 +88,10 @@ def needs_rewrite(text: str, intent: dict, turns: list) -> bool:
     """Should the model look at this sentence with the conversation? Only when it points back at something,
     something was said recently, and it isn't about the screen ("summarize this" means what's on screen)."""
     t = text.lower()
+    # "a message that we'll be late", "remember that my gym is closed": here "that" only joins two parts
+    t = re.sub(r"\bthat (?=(?:i|we|you|he|she|they|it|the|my|our|your|there|will|this)\b)", " ", t)
+    if intent.get("typed"):  # "send it": what's in the message box
+        return False
     if not ON or not turns or not REFERS.search(t) or intent.get("do") in ABOUT_SCREEN or DUMMY.search(t):
         return False
     if intent.get("do") == "save_later":

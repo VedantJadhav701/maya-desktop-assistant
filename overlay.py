@@ -60,6 +60,17 @@ Answer in one or two short sentences of plain spoken English: no lists, no markd
 What you read is a speech transcript, so it can contain mishearings. If something makes no sense, ask.
 You can open, close and switch apps, find and open files, remember facts the user tells you, press shortcuts like new tab or save, control music, type what the user says, read or summarize what is on the screen, rewrite selected text, click buttons by name, change the volume, keep reminders and keep a task list. Those requests are handled by simple rules before they reach you. If a request like that reached you, it wasn't understood: ask the user to say it simply, like "open Notepad", "new tab", "type hello", "summarize this", "click send" or "remind me in ten minutes to stretch".
 You can also look things up on the web and check the weather, when the user asks a question about news, prices, results or the weather. You can look at the screen and describe pictures, charts and icons when the user says "look at my screen", and click things you see, like "click the gear icon". You can read the user's WhatsApp when they ask, like "check my WhatsApp" or "check the project group, what's left to do". In this conversation you can't see the screen, and you can't reach email. Never claim that you did something. If you don't know, say so."""
+LOST = "Sorry, I didn't catch what you'd like me to do. Can you say it another way?"
+CLAIMS = re.compile(r"^(?:okay|ok|sure|yes|alright|done)?[\s,.!]*(?:i|i've|i'm|we)(?: have| am| just)*(?: now)? (?:click|sent|send|open|typ|check|"
+                    r"add|set |play|clos|messag|call|press|creat|sav|delet|remov|book)\w*", re.I)
+
+
+def hollow(answer: str, said: str) -> bool:
+    """The small chat model, given a request it can't do, repeats it or says it did it. That's worse than no answer."""
+    return bool(CLAIMS.match(answer.strip())) or (len(said.split()) > 2 and lessons.alike(
+        re.sub(r"[^\w ]", "", answer), re.sub(r"[^\w ]", "", said)) > 0.7)
+
+
 SCREEN = """You are Maya, a small, warm voice helper on the user's Windows desktop. Everything you write is spoken out loud.
 Below is {where}. Do what the user asks about it in two to four short sentences of plain spoken English: no lists, no markdown, no emoji, no code.
 Answer only from the text. If the answer isn't in it, say so."""
@@ -250,6 +261,8 @@ class Brain:
         self.turns, self.turned_at, self.replies = [], 0.0, []  # the last few (what you said, what Maya said)
         self.last = None  # how the last request went, for "no, I meant..."
         self.outcome, self.guessed, self.lesson = "", "", None  # this request: "failed", what a model took it as
+        self.wa_yours = False  # the message waiting for your OK was typed by you
+        self.maybe, self.meant = "", None  # a guess to ask about; (when, command, what you said) while she waits for yes
         self.in_steps, self.teach_ask = False, None  # teach_ask: (when, request) after "that's wrong"
         self.check_reminder = None  # (when, plan): a reminder read back to you, waiting for yes, no or a new time
         self.last_todo_add = 0.0  # when you last added a task: "and the second one is..." follows it
@@ -344,7 +357,7 @@ class Brain:
                 names = self.tasks.spoken_list([c["name"] for c in waiting[:3]])
                 said[-1:-1] = [f"{'One WhatsApp chat is' if len(waiting) == 1 else f'{len(waiting)} WhatsApp chats are'} "
                                f"waiting for your reply, from {names}."]
-                self.replies.mark(waiting, now)
+                self.owed.mark(waiting, now)
             said.append("I'm watching your screen today to help you. Say, stop watching, any time.")
         print(f"Welcome: {' '.join(said)}", flush=True)
         self.session = asyncio.ensure_future(self.converse(intro=said, show=shown))
@@ -379,7 +392,7 @@ class Brain:
         import agent
         self.agent_mod, self.ring = agent, None
         self.watching = watch.Settings()
-        self.glimpses, self.saved, self.replies = watch.Glimpses(), later.Saved(), whatsapp.Replies()
+        self.glimpses, self.saved, self.owed = watch.Glimpses(), later.Saved(), whatsapp.Replies()
         self.post("watching", self.watching.watching())
         import voicelog
         self.voicelog = voicelog.VoiceLog()
@@ -648,7 +661,7 @@ class Brain:
 
     async def handle_turn(self, text: str):
         """Handle what you said, and keep it with Maya's reply: follow-ups like "add it to my tasks" need them."""
-        self.replies, self.outcome, self.guessed, self.lesson = [], "", "", None
+        self.replies, self.outcome, self.guessed, self.lesson, self.maybe = [], "", "", None, ""
         said, before, fixed = text, self.last, None
         try:
             if not self.waiting():
@@ -684,7 +697,7 @@ class Brain:
         now = time.time()
         return bool(self.dictating or self.typing or self.pending or any(
             x and now - x[0] < s for x, s in ((self.check_reminder, 120), (self.wa_draft, 180), (self.wa_ask, 90),
-                                              (self.agent_hold, 90), (self.to_click, 60))))
+                                              (self.agent_hold, 90), (self.to_click, 60), (self.meant, 60))))
 
     async def correction(self, text: str):
         """If this corrects the last request: the request you meant, or "" once it's dealt with. None if it isn't one."""
@@ -807,7 +820,11 @@ class Brain:
                 return await self.wa_send_now(name, draft)
             if re.match(r"(?:no|nope|don't|do not|cancel|stop|wait|never ?mind|leave it|delete it)\b", t):
                 self.wa_draft = None
+                if self.wa_yours:  # you wrote it yourself: it's not hers to delete
+                    return await self.speak("Okay, I didn't send it. It's still in the message box.")
                 return await self.wa_discard(name)
+        if self.wa_ask and not self.wa_ask[1]["name"] and (len(t.split()) > 5 or tasks.understand(text)["do"] != "chat"):
+            self.wa_ask = None  # that's not a name
         if self.wa_ask and time.time() - self.wa_ask[0] < 90 and not busy and \
                 not re.match(r"(?:no|cancel|stop|never ?mind|leave it)\b", t):
             plan, self.wa_ask = dict(self.wa_ask[1]), None
@@ -836,6 +853,22 @@ class Brain:
                 return await self.agent({"goal": held[1]}, held[2], approved=held[3])
             if re.match(r"(?:no|nope|don't|do not|cancel|stop|wait|never ?mind|leave it)\b", t):
                 return await self.speak("Okay, I stopped there. The rest is yours.")
+        if self.meant:
+            (when, line, said), self.meant = self.meant, None
+            if time.time() - when < 60 and not busy:
+                if re.match(r"(?:yes|yeah|yep|sure|ok(?:ay)?|right|correct|exactly|do it|please|go ahead)\b", t) and \
+                        not re.search(r"\b(?:no|don't|do not|not|wait|stop)\b", t):
+                    self.lessons.learn(said, line, "fixed", True)
+                    print(f"Learned: {said!r} means {line!r}", flush=True)
+                    self.guessed = line
+                    return await self.handle_one(line, routed=True)
+                if re.fullmatch(r"(?:no|nope|nah|wrong|not that)", t):
+                    self.teach_ask = (time.time(), {"at": time.time(), "said": said, "do": "chat", "guessed": "",
+                                                    "failed": True, "lesson": None})
+                    return await self.speak("Okay. What should I do instead?")
+                if (fix := lessons.read(text)) and fix["kind"] == "fix" and (new := lessons.corrected(said, fix)):
+                    self.lessons.learn(said, new, "fixed", True)  # "no, open the calculator"
+                    text, t = new, tasks.clean(new)
         if self.to_click and time.time() - self.to_click[0] < 60 and not busy:
             when, hwnd, x, y, name = self.to_click
             self.to_click = None
@@ -1025,6 +1058,10 @@ class Brain:
         elif intent["do"] == "chat" and not routed and len(t.split()) <= 25:
             commands = await self.route(text)
             self.guessed = " and then ".join(commands)
+            if not commands and self.maybe:
+                line, self.maybe = self.maybe, ""
+                self.meant = (time.time(), line, text)
+                return await self.speak(f"Did you mean, {line}?")
             if len(commands) > 1:
                 return await self.run_steps(commands)
             if commands:
@@ -1224,7 +1261,8 @@ class Brain:
         messages = ([{"role": "system", "content": CHAT}] + known + self.history[:-1] +
                     [{"role": "system", "content": f"It is now {now}."}, self.history[-1]])
         try:
-            said = await self.think_aloud(messages, 120)
+            said = await self.think_aloud(messages, 120, check=lambda first: LOST if hollow(first, text) else "")
+            print(f"Chat: {(said or '')[:120]!r}", flush=True)
         except Exception as exc:
             print(f"Chat failed: {exc!r}", flush=True)
             said = await self.speak("I can't reach the local model right now. Opening apps and reminders still work.")
@@ -1232,9 +1270,10 @@ class Brain:
         self.talked = time.time()
 
     async def think_aloud(self, messages: list, limit: int, intro: str = None, watch: bool = False,
-                          model: str = None) -> str:
+                          model: str = None, check=None) -> str:
         """Speak the model's answer sentence by sentence: it writes the next sentence while this one is
-        spoken. intro is said while the model is still reading. With watch, moving the mouse stops it."""
+        spoken. intro is said while the model is still reading. With watch, moving the mouse stops it.
+        check(first sentence) may give other words to say instead of the whole answer."""
         queue_ = asyncio.Queue(maxsize=8)
 
         async def write():
@@ -1255,9 +1294,14 @@ class Brain:
                 await queue_.put(exc)
 
         async def sentences():
+            first = True
             while (item := await queue_.get()) is not None:
                 if isinstance(item, Exception):
                     raise item
+                if first and check and (instead := check(item)):
+                    yield instead
+                    return
+                first = False
                 yield item
 
         writer = asyncio.ensure_future(write())
@@ -1856,7 +1900,9 @@ class Brain:
                               r"stop|line|paragraph)\b")
     # The model may only ask for things that are easy to take back: never close, lock, forget or clear.
     ROUTABLE = {"weather", "web_answer", "open", "switch", "keys", "media", "window", "web", "find", "type", "type_mode", "screen", "volume", "look",
-                "compose", "remind", "todo_list", "list", "file", "remember", "recall", "click", "youtube"}
+                "compose", "remind", "todo_list", "list", "file", "remember", "recall", "click", "youtube", "whatsapp", "whatsapp_chat"}
+    # What she won't do on a guess, but may ask about: "Did you mean, close Notepad?"
+    ASKABLE = {"close", "agent", "todo_add", "todo_done", "notes_start", "notes_stop"}
     RISKY_KEYS = (["ctrl", "w"], ["win", "l"], ["alt", "f4"])
     # Requests that read like two steps but are one: "open YouTube and play X", "check WhatsApp and any calls"
     WHOLE = {"youtube", "whatsapp", "whatsapp_chat", "remind", "agent", "voice_log", "recall_seen", "web_answer",
@@ -1898,6 +1944,8 @@ class Brain:
             print(f"Router (trained): {text!r} -> {line if line else 'just talk' if line == '' else 'no idea'} "
                   f"({time.time() - started:.1f}s)", flush=True)
         if line is not None:
+            if line and not self.safe(line) and self.tasks.understand(line)["do"] in self.ASKABLE:
+                self.maybe = line
             return [line] if line and self.safe(line) else []
         if not likely:
             return []
@@ -2446,7 +2494,8 @@ class Brain:
                     await self.glance(front)
                 await self.now_and_then(front)
             except Exception as exc:
-                traceback.print_exc()
+                if type(exc).__name__ != "COMError":  # the window closed or redrew while she read it: next time
+                    traceback.print_exc()
                 print(f"Watch: {exc!r}", flush=True)
             await asyncio.sleep(5)
 
@@ -2557,17 +2606,17 @@ class Brain:
         chats, opened = got
         now = datetime.now()
         names = [self.args.name, self.args.say_name]
-        self.wa_waiting = self.replies.waiting(chats, now, names)
+        self.wa_waiting = self.owed.waiting(chats, now, names)
         if quiet:
             return chats
-        new = self.replies.new(self.wa_waiting)
+        new = self.owed.new(self.wa_waiting)
         if new:
             first = new[0]
             more = f"\n\nAlso waiting: {', '.join(c['name'] for c in new[1:4])}." if len(new) > 1 else ""
             text = (f"You haven't replied to {first['name']} since {first['stamp'] or 'earlier'}:\n"
                     f"\u201c{first['preview'][:110]}\u201d{more}")
             if await self.suggest(text):
-                self.replies.mark(new, now)
+                self.owed.mark(new, now)
                 return chats
         when = lambda x, n: self.tasks.when(self.tasks.digits(x), n)  # noqa: E731
         for who, text, due in self.whatsapp.meetings(chats, opened, now, when):
@@ -2837,8 +2886,21 @@ class Brain:
         chats = await self.check_whatsapp(quiet=True)
         if chats is None:
             return await self.speak("I couldn't read WhatsApp just now. Try again in a moment.")
+        if intent.get("ask"):
+            lines = "\n".join(f"{c['name']}{' (group)' if c['group'] else ''}, {c['stamp']}: "
+                              f"{(c['sender'] + ': ') if c['sender'] and c['group'] else ''}{c['preview'][:160]}"
+                              for c in chats[:25] if not c["self"])
+            said = await self.think_aloud([{"role": "system", "content":
+                "You are Maya, a voice helper; your words are spoken aloud. Below is the newest message of each of the "
+                "user's recent WhatsApp chats. Answer the question in one to three short sentences, only from these "
+                "messages, and say who wrote it and when. If none of them is about it, say so. No lists, no markdown, "
+                "never read out phone numbers."}, {"role": "user", "content": f"{lines}\n\nQuestion: {intent['ask']}"}], 140)
+            self.history = self.history[-6:] + [{"role": "user", "content": f"Check WhatsApp: {intent['ask']}"},
+                                                {"role": "assistant", "content": said or ""}]
+            self.talked = time.time()
+            return said
         waiting, now = self.wa_waiting, datetime.now()
-        self.replies.mark(waiting, now)
+        self.owed.mark(waiting, now)
         groups = sum(c["unread"] for c in chats if c["group"] and not c["muted"])
         said, shown = [], []
         if waiting:
@@ -2904,6 +2966,18 @@ class Brain:
         name, text = intent.get("name", ""), intent.get("text", "")
         if not self.whatsapp.window():
             return await self.speak("WhatsApp isn't open, so I can't message anyone. Open WhatsApp and ask me again.")
+        if intent.get("typed"):  # "send message": the words already in the box
+            try:
+                got = await asyncio.wait_for(self.on_ui(self.whatsapp.read), 20)
+                _, draft = await self.on_ui(self.whatsapp.box_state)
+            except Exception as exc:
+                print(f"WhatsApp box: {exc!r}", flush=True)
+                got, draft = None, ""
+            to = got[1][0] if got and got[1] else ""
+            if draft.strip() and to:
+                self.wa_draft, self.wa_yours = (time.time(), to, draft.strip()), True
+                return await self.speak(f"To {to}: {draft.strip()[:200]}. Should I send it?",
+                                        show=f"To {to}:\n{draft.strip()}\n\nSay \u201cyes\u201d to send or \u201cno\u201d to delete it.")
         if not name:
             self.wa_ask = (time.time(), {"name": "", "text": text})
             return await self.speak("Who should I message?")
@@ -2926,7 +3000,7 @@ class Brain:
         if why:
             return await self.speak(f"I opened {chat['name']}, but {why} So I didn't write anything. Click "
                                     "WhatsApp once and ask me again.")
-        self.wa_draft = (time.time(), chat["name"], text)
+        self.wa_draft, self.wa_yours = (time.time(), chat["name"], text), False
         print(f"WhatsApp draft for a chat ({len(text)} characters): in the box", flush=True)
         return await self.speak(f"I've written to {chat['name']}: {text}. Should I send it?",
                                 show=f"To {chat['name']}:\n{text}\n\nSay \u201cyes\u201d to send or \u201cno\u201d to delete it.")

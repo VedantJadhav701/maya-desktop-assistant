@@ -216,6 +216,7 @@ SIGNS = {
     "remember": r"remember|mind|note|forget|save|keep",
     "type_text": r"type|write|enter|put|insert|add|dictate",
     "play_youtube": r"play|hear|listen|songs?|music|videos?|watch|youtube",
+    "check_whatsapp": r"whatsapp|unread|new messages|any messages|texted me|text me",
     "set_volume": r"volume|sound|loud\w*|quiet\w*|soft\w*|hear|mute|unmute|silen\w*|noise|noisy",
 }
 

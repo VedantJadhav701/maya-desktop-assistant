@@ -1,0 +1,75 @@
+// Sentences for comparing models (tests/bench_models.py). Never used for training.
+// call: the command it should become ("none": just talk); a list means any of them is fine. arg: words one of its values must contain.
+{"said": "Remind me in 10 minutes to drink some water.", "call": "set_reminder", "arg": "water"}
+{"said": "wake me up at 6 30 a.m.", "call": "set_reminder", "arg": "6"}
+{"said": "set an alarm for 6:30", "call": "set_reminder", "arg": "6:30"}
+{"said": "So tomorrow I can have one interview with Acme at 10.30 am and so remind me that and put in tasks.", "call": ["set_reminder", "add_tasks"], "arg": "interview"}
+{"said": "remind me tomorrow at 3 to call Sam", "call": "set_reminder", "arg": "sam"}
+{"said": "ping me at 5 pm about the electricity bill", "call": "set_reminder", "arg": "bill"}
+{"said": "set a timer for 10 minutes", "call": "set_reminder", "arg": "10"}
+{"said": "So have you set a reminder.", "call": "list_reminders"}
+{"said": "what alarms do I have", "call": "list_reminders"}
+{"said": "So I wanna add task to task list. First one is to do proper deployment tomorrow.", "call": "add_tasks", "arg": "deployment"}
+{"said": "Add finish the robot demo to my tasks.", "call": "add_tasks", "arg": "robot demo"}
+{"said": "put renew my passport on my to-do list", "call": "add_tasks", "arg": "passport"}
+{"said": "What are the tasks to complete?", "call": "list_tasks"}
+{"said": "what's on my plate today", "call": ["list_tasks", "list_reminders"]}
+{"said": "I finished the report.", "call": "finish_task", "arg": "report"}
+{"said": "mark buy milk as done", "call": "finish_task", "arg": "milk"}
+{"said": "So I said open Chrome.", "call": "open_app", "arg": "chrome"}
+{"said": "Launch Chrome.", "call": "open_app", "arg": "chrome"}
+{"said": "could you fire up notepad for me", "call": "open_app", "arg": "notepad"}
+{"said": "bring up spotify", "call": "open_app", "arg": "spotify"}
+{"said": "close YouTube", "call": "close_app", "arg": "youtube"}
+{"said": "shut notepad", "call": "close_app", "arg": "notepad"}
+{"said": "Now minimize all screen.", "call": "window", "arg": "minimize"}
+{"said": "take me to the desktop", "call": "window", "arg": "minimize"}
+{"said": "jump over to chrome", "call": ["window", "open_app"], "arg": "chrome"}
+{"said": "Press enter.", "call": "press_keys", "arg": "enter"}
+{"said": "could you make all the text selected", "call": "press_keys", "arg": "a"}
+{"said": "please put a fresh line in", "call": ["press_keys", "type_text"], "arg": "enter"}
+{"said": "can you crank the sound up a bit", "call": "set_volume", "arg": "up"}
+{"said": "it's too loud", "call": "set_volume", "arg": "down"}
+{"said": "Mute.", "call": "set_volume", "arg": "mute"}
+{"said": "stop the video", "call": "media"}
+{"said": "skip this song", "call": "media", "arg": "next"}
+{"said": "scroll down a bit", "call": "scroll", "arg": "down"}
+{"said": "Click send.", "call": "click", "arg": "send"}
+{"said": "hit the subscribe button", "call": "click", "arg": "subscribe"}
+{"said": "hey my uh, write hello world in here", "call": "type_text", "arg": "hello world"}
+{"said": "Okay, type like I wanna create one YouTube video also, how I do.", "call": "type_text", "arg": "youtube video"}
+{"said": "Open YouTube and play Kesariya song.", "call": "play_youtube", "arg": "kesariya"}
+{"said": "put on some lofi music on youtube", "call": "play_youtube", "arg": "lofi"}
+{"said": "Summarize this.", "call": "read_screen", "arg": "summar"}
+{"said": "Tumorize this screen", "call": "read_screen", "arg": "summar"}
+{"said": "so the thing on screen, give me the gist", "call": "read_screen", "arg": "summar"}
+{"said": "What does this window say?", "call": "read_screen"}
+{"said": "Make this more polite and professional.", "call": "read_screen", "arg": "rewrite"}
+{"said": "Translate what I copied to Hindi.", "call": "read_screen", "arg": "hindi"}
+{"said": "So now from this which are important", "call": "read_screen"}
+{"said": "Find my resume PDF.", "call": "find_file", "arg": "resume"}
+{"said": "where's that invoice I downloaded yesterday", "call": "find_file", "arg": "invoice"}
+{"said": "Look up the population of Pune.", "call": "web_search", "arg": "pune"}
+{"said": "Who won the IPL 2026 final?", "call": "web_search", "arg": "ipl"}
+{"said": "how tall is the eiffel tower", "call": "web_search", "arg": "eiffel"}
+{"said": "Do I need an umbrella tomorrow?", "call": "weather"}
+{"said": "how hot is it in Delhi right now", "call": "weather", "arg": "delhi"}
+{"said": "Check my WhatsApp, any current message or any call or any important work.", "call": "check_whatsapp"}
+{"said": "any new whatsapp messages", "call": "check_whatsapp"}
+{"said": "check team updates group on whatsapp", "call": "read_whatsapp_chat", "arg": "team updates"}
+{"said": "what did Rahul say on whatsapp", "call": "read_whatsapp_chat", "arg": "rahul"}
+{"said": "message on whatsapp to Sam to wake up me at 6.30 am today", "call": "send_whatsapp", "arg": "sam"}
+{"said": "tell Rahul on whatsapp that I'll be 10 minutes late", "call": "send_whatsapp", "arg": "rahul"}
+{"said": "Remember my manager is Asha.", "call": "remember", "arg": "asha"}
+{"said": "My standup moved, remember that my standup is at 11 now.", "call": "remember", "arg": "11"}
+{"said": "What do you remember about me?", "call": "recall"}
+{"said": "Who is my manager?", "call": "recall"}
+{"said": "take notes of this call", "call": "take_notes", "arg": "start"}
+{"said": "book me a cab to the airport on uber", "call": "do_task", "arg": "airport"}
+{"said": "fill this form with my details and submit it", "call": "do_task", "arg": "form"}
+{"said": "go to amazon and find me a cheap mechanical keyboard", "call": ["do_task", "web_search"], "arg": "keyboard"}
+{"said": "I had a really long day today", "call": "none"}
+{"said": "we should build a robot for the farmers next year", "call": "none"}
+{"said": "how are you today", "call": "none"}
+{"said": "tell me a joke", "call": "none"}
+{"said": "thank you, that's all", "call": "none"}

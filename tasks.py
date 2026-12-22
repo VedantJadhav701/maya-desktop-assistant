@@ -1013,6 +1013,13 @@ def computer_request(t: str, original: str = ""):
     if m := re.fullmatch(r"press (?:the )?(.+?)(?: key| button)?", core):
         if m[1] in KEY_NAMES:
             return {"do": "keys", "keys": [KEY_NAMES[m[1]]], "label": f"Pressed {m[1]}"}
+        # "press ctrl+t", "press control shift t", "press alt tab": a shortcut said key by key
+        parts = re.split(r"\s*(?:\+|\bplus\b|\s)\s*", m[1].strip())
+        mods = {"ctrl": "ctrl", "control": "ctrl", "alt": "alt", "shift": "shift", "win": "win", "windows": "win"}
+        if 2 <= len(parts) <= 4 and all(p in mods for p in parts[:-1]) and \
+                (parts[-1] in KEY_NAMES or re.fullmatch(r"[a-z0-9]", parts[-1])):
+            keys = [mods[p] for p in parts[:-1]] + [KEY_NAMES.get(parts[-1], parts[-1])]
+            return {"do": "keys", "keys": keys, "label": "Pressed " + "+".join(keys)}
     for pattern, keys, label in SHORTCUTS:
         if re.fullmatch(pattern, core):
             return {"do": "keys", "keys": keys, "label": label}

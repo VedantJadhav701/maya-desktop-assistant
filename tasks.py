@@ -206,7 +206,10 @@ class Apps:
     @staticmethod
     def launch(kind: str, target: str):
         if kind == "app":
-            os.startfile(f"shell:AppsFolder\\{target}")
+            try:
+                os.startfile(f"shell:AppsFolder\\{target}")
+            except OSError:  # another way in
+                subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{target}"])
         elif kind == "command":
             os.startfile(target)
         elif kind == "folder":

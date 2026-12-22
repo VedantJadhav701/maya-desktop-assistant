@@ -105,6 +105,29 @@ real names in `tests/cases.local.jsonl`, which isn't pushed. With "Keep my last 
 Reminders are read back before they're saved when something about them is unclear: two times in one
 sentence, "tomorrow" said after midnight, or a long or odd label. Say yes, no, or a new time.
 
+## Learning from your corrections
+
+Correct her in plain words and she does it right away, and remembers it (`lessons.py`, kept in `lessons.json` on
+your computer only):
+
+- "No, I meant close notepad" after "shut notepad": from then on "shut" closes other apps too.
+- "That's wrong": she asks what you wanted. "I wasn't talking to you": she leaves that sentence alone.
+- "When I say work mode, open VS Code": a phrase of your own.
+- "Show my corrections", "forget that correction", "forget everything I taught you".
+
+If she understood you well the first time, one correction doesn't replace it, as you may have changed your mind; the
+second one does. A lesson only swaps the words, so she still asks before sending a message. When you retrain the
+command model, `training/make_data.py` adds what you taught her.
+
+## Checking her own work
+
+After opening or closing an app, switching, typing or clicking, she looks at whether it happened: is the window
+there, is the text in the box, did anything change? If typed text didn't arrive she tries another way. If something
+still isn't right she says so, and a request with several steps stops there instead of going on in the wrong window.
+Where an app doesn't let its text be read, she can't tell, and stays quiet.
+
+`python tests/test_lessons.py` and `python tests/test_corrections.py` check the learning.
+
 ## Fitting on a 4 GB graphics card
 
 Her voice and Whisper have to fit in graphics memory together. When they don't, Windows moves part of them to

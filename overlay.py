@@ -47,6 +47,7 @@ UNSURE, UNSURE_SECONDS = -0.8, 4  # Whisper guessing at several seconds of sound
 VOICED_FRAMES = 8  # at least a quarter second of voice, so a click or a cough isn't a request
 from tasks import PHANTOMS  # what Whisper writes when it hears only noise
 import commands as maya_commands  # what the trained model may ask for
+import lessons  # what you teach her by correcting her
 import followup  # "add it to my tasks": what "it" means
 EXAMPLES = ("Say \u201copen Notepad\u201d, \u201cnew tab\u201d, \u201cstart typing\u201d, "
             "\u201csummarize this\u201d, \u201cclick send\u201d, or ask me something.")
@@ -247,6 +248,9 @@ class Brain:
         self.ready, self.state = False, "loading"
         self.pending = None  # a reminder that is waiting for its time
         self.turns, self.turned_at, self.replies = [], 0.0, []  # the last few (what you said, what Maya said)
+        self.last = None  # how the last request went, for "no, I meant..."
+        self.outcome, self.guessed, self.lesson = "", "", None  # this request: "failed", what a model took it as
+        self.in_steps, self.teach_ask = False, None  # teach_ask: (when, request) after "that's wrong"
         self.check_reminder = None  # (when, plan): a reminder read back to you, waiting for yes, no or a new time
         self.last_todo_add = 0.0  # when you last added a task: "and the second one is..." follows it
         self.fired, self.fired_at = None, 0.0  # the last reminder that went off, for "snooze"
@@ -362,6 +366,7 @@ class Brain:
         assistant.raise_priority()
         self.apps, self.reminders, self.todo = tasks.Apps(), tasks.Reminders(), tasks.TodoList()
         self.memory = tasks.Memory()
+        self.lessons = lessons.Lessons()
         import activity
         import meeting
         self.activity_mod, self.meeting = activity, meeting
@@ -643,14 +648,128 @@ class Brain:
 
     async def handle_turn(self, text: str):
         """Handle what you said, and keep it with Maya's reply: follow-ups like "add it to my tasks" need them."""
-        self.replies = []
+        self.replies, self.outcome, self.guessed, self.lesson = [], "", "", None
+        said, before, fixed = text, self.last, None
         try:
+            if not self.waiting():
+                fixed = await self.correction(text)
+                if fixed == "":
+                    return  # it was about the last request, and that's dealt with
+                if fixed is None:
+                    means, self.lesson = self.lessons.apply(text)
+                    if self.lesson:
+                        print(f"Lesson: {self.lesson['heard']!r} means {means or 'just talk'!r}", flush=True)
+                        if not means:
+                            return self.post("reply", "Okay, that wasn't for me.", True)
+                text = fixed or means or text
+                if text != said:
+                    self.post("heard", text)
             await self.handle(text)
         finally:
+            if fixed != "":
+                do = lessons.do_of(text)
+                self.last = {"at": time.time(), "said": said, "do": do, "guessed": self.guessed, "lesson": self.lesson,
+                             "failed": self.outcome == "failed"}
+                if fixed is None and not self.lesson:
+                    self.learn_from_repeat(before, self.last, text)
             if time.time() - self.turned_at > 300:
                 self.turns = []  # five quiet minutes: "it" can't mean anything from back then
             self.turns = self.turns[-2:] + [(text, " ".join(self.replies))]
             self.turned_at = time.time()
+
+    # Learning from corrections (lessons.py) ------------------------------------------------------
+
+    def waiting(self) -> bool:
+        """Is Maya waiting for an answer, or writing down what you say? Then a "no" isn't a correction."""
+        now = time.time()
+        return bool(self.dictating or self.typing or self.pending or any(
+            x and now - x[0] < s for x, s in ((self.check_reminder, 120), (self.wa_draft, 180), (self.wa_ask, 90),
+                                              (self.agent_hold, 90), (self.to_click, 60))))
+
+    async def correction(self, text: str):
+        """If this corrects the last request: the request you meant, or "" once it's dealt with. None if it isn't one."""
+        fix, book = lessons.read(text), self.lessons
+        prev = self.last if self.last and time.time() - self.last["at"] < 90 else None
+        ask, self.teach_ask = self.teach_ask, None
+        if ask and time.time() - ask[0] < 60:  # the answer to "what should I have done?"
+            t = self.tasks.clean(text)
+            if (fix and fix["kind"] == "talk") or re.match(r"(?:nothing|no(?:thing)?|leave it|forget it)$", t):
+                return await self.just_talk(ask[1])
+            answer = fix if fix and fix["kind"] == "fix" else {"to": t}
+            if new := lessons.corrected(ask[1]["said"], answer):
+                self.learn(ask[1], new)
+                return new
+        if not fix:
+            return None
+        if fix["kind"] == "list":
+            items = [i for i in book.items if i["sure"]]
+            if not items:
+                await self.speak("Nothing yet. When I get something wrong, say, no, I meant, and then what you wanted.")
+            else:
+                n = "one thing" if len(items) == 1 else f"{len(items)} things"
+                await self.speak(f"You've taught me {n}. The latest is on the screen.", show="\n".join(
+                    f"\u2022 \u201c{i['heard']}\u201d \u2192 {i['means'] or 'not for me'}" for i in items[:-9:-1]))
+            return ""
+        if fix["kind"] == "forget":
+            gone = book.forget(fix["all"])
+            await self.speak("There was nothing to forget." if not gone else "Okay, I forgot everything you taught me."
+                             if fix["all"] else f"Okay, I forgot what {gone[0]['heard']} means.")
+            return ""
+        if fix["kind"] == "teach":
+            when, do = fix["when"], fix["do"]
+            if not when or not do or (lessons.do_of(do) == "chat"):
+                await self.speak("I can only learn things I know how to do. Say, when I say work mode, open notepad.")
+            elif book.learn(when, do, "taught", True):
+                print(f"Taught: {when!r} means {do!r}", flush=True)
+                self.post("mood", "happy")
+                await self.speak(f"Got it. When you say {when}, I'll do that.", show=f"\u201c{when}\u201d \u2192 {do}")
+            else:
+                await self.speak("I already do that.")
+            return ""
+        if not prev:
+            return None
+        if fix["kind"] == "talk":
+            return await self.just_talk(prev)
+        if fix["kind"] == "wrong":
+            self.teach_ask = (time.time(), prev)
+            await self.speak("Sorry about that. What should I have done?")
+            return ""
+        if new := lessons.corrected(prev["said"], fix):
+            self.learn(prev, new, explicit=fix["meant"])
+            return new
+        return None
+
+    async def just_talk(self, prev: dict) -> str:
+        self.learn(prev, "")
+        await self.speak("Okay, sorry. I'll leave it.")
+        return ""
+
+    def learn(self, prev: dict, means: str, explicit: bool = True):
+        """Keep a correction. What the rules understood well isn't replaced the first time: maybe you changed your mind."""
+        if prev["lesson"]:
+            self.lessons.drop(prev["lesson"])  # she did what a lesson said, and that was wrong
+        clear = prev["do"] != "chat" and not prev["guessed"] and not prev["failed"] and not prev["lesson"]
+        if clear and (not means or lessons.alike(prev["said"], means) < 0.5 or
+                      lessons.digits(prev["said"]) != lessons.digits(means)):
+            return
+        if item := self.lessons.learn(prev["said"], means, "fixed" if means else "talk",
+                                      sure=not clear and (explicit or lessons.alike(prev["said"], means) >= 0.5)):
+            print(f"Learned: {item['heard']!r} means {means or 'just talk'!r}{'' if item['sure'] else ' (if it happens again)'}",
+                  flush=True)
+            if item["sure"] and means:
+                self.post("note", f"Learned: \u201c{item['heard']}\u201d means \u201c{means}\u201d.")
+
+    def learn_from_repeat(self, before: dict, now: dict, text: str):
+        """You said it, nothing happened, you said it another way and it worked: the first way probably meant the same.
+        Only a guess, so it counts once it has happened twice."""
+        if not before or now["at"] - before["at"] > 45 or now["failed"] or (now["do"] == "chat" and not now["guessed"]):
+            return
+        missed = before["failed"] or (before["do"] == "chat" and not before["guessed"])
+        means = now["guessed"] or text
+        if missed and 0.6 <= lessons.alike(lessons.key(before["said"]), lessons.key(text)) < 1 and \
+                lessons.do_of(means) not in lessons.EXACT:
+            if item := self.lessons.learn(before["said"], means, "repeat", sure=False):
+                print(f"Learned: {item['heard']!r} may mean {means!r} ({item['count']}x)", flush=True)
 
     async def rewrite(self, text: str) -> str:
         """The follow-up as a request that makes sense on its own, or "" if the model couldn't, or made things up."""
@@ -774,16 +893,31 @@ class Brain:
             found = await self.loop.run_in_executor(None, self.apps.find, intent["name"])
             if found:
                 kind, name, target = found
+                before = self.computer.foreground() or self.target
+                was = self.computer.title(before) if before else ""
                 await self.loop.run_in_executor(None, tasks.Apps.launch, kind, target)
                 print(f"Opened {kind} {name} ({target})", flush=True)
                 self.post("mood", "happy")
-                return await self.speak(f"Sure, I'm opening {name} now.")  # short lines make the voice stumble
+                check = asyncio.ensure_future(self.opened(kind, name, before, was, 10 if self.in_steps else 4))
+                try:
+                    await self.speak(f"Sure, I'm opening {name} now.")  # short lines make the voice stumble
+                    there = await check
+                finally:
+                    check.cancel()
+                print(f"Check: {name} {'is open' if there else 'has not shown up yet'}", flush=True)
+                if not there and kind != "site":
+                    if self.in_steps:
+                        self.outcome = "failed"
+                        return await self.speak(f"{name} didn't open.")
+                    self.late = asyncio.ensure_future(self.still_opening(kind, name, before, was))
+                return
             if not routed and (steps := tasks.open_and_type(text)) and \
                     await self.loop.run_in_executor(None, self.apps.find, tasks.understand(steps[0]).get("name", "")):
                 return await self.run_steps(steps)
             if not routed and len(intent["name"].split()) > 1:  # "open notepad and write hello": several steps
                 commands = await self.route(text)
                 if commands and commands != [text]:
+                    self.guessed = " and then ".join(commands)
                     return await (self.run_steps(commands) if len(commands) > 1 else
                                   self.handle_one(commands[0], routed=True))
             if intent["sure"]:  # no app by that name: maybe a file, by its name
@@ -793,6 +927,7 @@ class Brain:
                 if found:
                     mine = "my " if re.search(r"\bmy\b", t) else ""
                     return await self.files({"label": mine + intent["name"], "open": True}, found)
+                self.outcome = "failed"
                 return await self.speak(f"I couldn't find {intent['name']} on this computer.")
         elif intent["do"] == "remind":
             recent = self.last_reminder if self.last_reminder and time.time() - self.last_reminder[0] < 180 else None
@@ -889,6 +1024,7 @@ class Brain:
             return await self.web_answer(text, text)
         elif intent["do"] == "chat" and not routed and len(t.split()) <= 25:
             commands = await self.route(text)
+            self.guessed = " and then ".join(commands)
             if len(commands) > 1:
                 return await self.run_steps(commands)
             if commands:
@@ -954,12 +1090,22 @@ class Brain:
                     print(f"Closed tab {tab!r}", flush=True)
                     self.post("mood", "happy")
                     return await self.speak(f"Sure, I closed the {name} tab.")
+                self.outcome = "failed"
                 return await self.speak(f"I don't see {name} open right now.")
         await self.loop.run_in_executor(None, tasks.close_windows, hits)
         print(f"Closed {len(hits)} window(s) of {name}", flush=True)
         self.post("mood", "happy")
         many = f"all {len(hits)} {name} windows" if len(hits) > 1 else name
         await self.speak(f"Sure, I'm closing {many} now.")
+        import win32gui
+        end = time.monotonic() + 2.5
+        while (left := [h for h in hits if win32gui.IsWindow(h) and win32gui.IsWindowVisible(h)]) and time.monotonic() < end:
+            await asyncio.sleep(0.2)
+        print(f"Check: {len(left)} of {len(hits)} still open", flush=True)
+        if left:  # most likely "do you want to save?": that answer is yours, she never forces a window shut
+            self.outcome = "failed"
+            await self.loop.run_in_executor(None, self.computer.bring, left[0])
+            await self.speak(f"{name} is still open. It may be asking if you want to save, so have a look.")
 
     async def volume(self, intent: dict):
         if not hasattr(self, "sound"):
@@ -1177,8 +1323,11 @@ class Brain:
         if how == "switch":
             hits, name = await run(None, self.tasks.find_windows, intent["name"], self.apps)
             if not hits:
+                self.outcome = "failed"
                 return await self.speak(f"I don't see {name} open right now.")
-            await run(None, c.bring, hits[0])
+            if not await run(None, c.bring, hits[0]) and not await run(None, c.bring, hits[0]):
+                self.outcome = "failed"
+                return await self.speak(f"{name} is open, but Windows won't let me bring it to the front.")
             self.target = hits[0]
             return await self.done(f"Switched to {name}")
         if how == "type_mode":
@@ -1212,11 +1361,15 @@ class Brain:
             await run(None, c.type_text, intent["text"])
             return await self.done(f"Looking for \u201c{intent['text']}\u201d")
         if how == "type":
-            await self.type_into(hwnd, intent["text"])
+            if not await self.type_into(hwnd, intent["text"]):
+                self.outcome = "failed"
+                return await self.speak("I typed it, but nothing showed up. Click where you want the text, then ask me "
+                                        "again.")
             return await self.done(f"Typed: {intent['text']}")
         if how == "click":
             if not await run(None, c.bring, hwnd):
                 return await self.speak("I couldn't bring that window to the front.")
+            before = await run(None, c.capture, hwnd)
             try:
                 label = await asyncio.wait_for(run(None, c.click, hwnd, intent["name"]), 8)
             except Exception as exc:
@@ -1225,7 +1378,8 @@ class Brain:
             if not label:  # no button by that name: look for it instead
                 return await self.click_by_sight(hwnd, intent.get("what") or intent["name"], intent["name"])
             print(f"Clicked {label!r}", flush=True)
-            return await self.done(f"Clicked \u201c{label.strip()[:60]}\u201d")
+            await self.done(f"Clicked \u201c{label.strip()[:60]}\u201d")
+            return await self.check_click(hwnd, before, label.strip()[:40])
 
     # Seeing: the vision model looks at a picture of the window --------------------------------
 
@@ -1303,6 +1457,7 @@ class Brain:
         if not await run(None, c.bring, hwnd):
             return await self.speak("I couldn't bring that window to the front.")
         await asyncio.sleep(0.15)
+        before = await run(None, c.capture, hwnd)
         why = await run(None, c.click_at, hwnd, x, y)
         if why == "covered":
             return await self.speak(f"Something is covering {name}, so I didn't click. Move it aside and ask again.")
@@ -1312,17 +1467,73 @@ class Brain:
         if why:
             return await self.speak("That spot is outside the window, so I didn't click.")
         print(f"Clicked {name!r} at {x},{y}", flush=True)
-        return await self.done(f"Clicked {name[:60]}")
+        await self.done(f"Clicked {name[:60]}")
+        return await self.check_click(hwnd, before, name[:40])
+
+    # Checking her own work -----------------------------------------------------------------------
+
+    async def opened(self, kind: str, name: str, before, was: str, seconds: float) -> bool:
+        """Wait until what she opened is in front of you. If it was open already but behind, bring it forward."""
+        c, run, started = self.computer, self.loop.run_in_executor, time.monotonic()
+        while (gone := time.monotonic() - started) < seconds:
+            await asyncio.sleep(0.25)
+            front = c.foreground()
+            if front and (front != before or (kind == "site" and c.title(front) != was)):
+                self.target = front
+                return True
+            if kind != "site":
+                hits, _ = await run(None, self.tasks.find_windows, name, self.apps)
+                if hits and (front in hits or (gone > 1.5 and await run(None, c.bring, hits[0]))):
+                    self.target = front if front in hits else hits[0]
+                    return True
+        return False
+
+    async def still_opening(self, kind: str, name: str, before, was: str):
+        """A slow app: don't keep you waiting, but say so if it never comes."""
+        last = self.last
+        there = await self.opened(kind, name, before, was, 20)
+        print(f"Check: {name} {'is open now' if there else 'never opened'}", flush=True)
+        if not there:
+            self.post("note", f"{name} hasn't opened. It may still be starting, or something stopped it.")
+            if last:
+                last["failed"] = True
+
+    async def check_click(self, hwnd, before, name: str):
+        """Did the click do anything? Any change in the window counts."""
+        c, run = self.computer, self.loop.run_in_executor
+        for wait in (0.2, 0.8):
+            await asyncio.sleep(wait)
+            if c.foreground() != hwnd or c.changed(before, await run(None, c.capture, hwnd)):
+                return
+        print(f"Check: nothing changed after clicking {name!r}", flush=True)
+        self.outcome = "failed"
+        await self.speak(f"I clicked {name}, but I can't see that anything changed.")
+
+    async def field(self):
+        """The text in the box with the cursor, or None if it can't be read."""
+        try:
+            return await asyncio.wait_for(self.on_ui(self.computer._uia_field), 2)
+        except Exception:
+            return None
 
     async def type_into(self, hwnd, text: str) -> int:
-        c = self.computer
-        if not await self.loop.run_in_executor(None, c.bring, hwnd):
+        """Type, then look if it arrived. If it didn't, try once more letter by letter. 0 means it isn't there."""
+        c, run = self.computer, self.loop.run_in_executor
+        if not await run(None, c.bring, hwnd):
             return 0
-        n = await self.loop.run_in_executor(None, c.type_text, text)
-        if n < len(text):
-            self.stop_after = True
-            self.post("note", "Stopped typing. You moved the mouse.")
-        return n
+        before = await self.field()
+        n = await run(None, c.type_text, text)
+        there = c.arrived(text, before, await self.field())
+        if there is False:  # some apps are slow to take a paste, and some don't take it at all
+            await asyncio.sleep(0.6)
+            there = c.arrived(text, before, await self.field())
+        if there is False:
+            print("Check: the text didn't arrive, typing it another way", flush=True)
+            await run(None, c.type_keys, text)
+            await asyncio.sleep(0.3)
+            there = c.arrived(text, before, await self.field())
+        print(f"Check: typed text { {True: 'arrived', False: 'did not arrive', None: 'could not be checked'}[there]}", flush=True)
+        return 0 if there is False else n
 
     async def compose(self, what: str, into_window: bool):
         """Write something new, like an essay about AI: typed where your cursor is, a paragraph at a time while
@@ -1330,15 +1541,15 @@ class Brain:
         hwnd = self.aim() if into_window else None
         self.set("thinking")
         self.post("reply", f"Writing {what}\u2026", True)
-        done, buffer = "", ""
+        done, buffer, missed = "", "", False
         messages = [{"role": "system", "content": COMPOSE}, {"role": "user", "content": f"Write {what}."}]
 
         async def put(piece):
-            nonlocal done
+            nonlocal done, missed, hwnd
             piece = re.sub(r"\*\*|__|^#+\s*", "", piece, flags=re.M)
             done += piece
             if hwnd and await self.type_into(hwnd, piece) < len(piece):
-                raise RuntimeError("the window I was typing into has gone")
+                hwnd, missed = None, True  # keep writing: all of it goes on the clipboard instead
 
         try:
             async for p in self.models.think(self.http, messages, limit=500):
@@ -1362,6 +1573,10 @@ class Brain:
         if hwnd:
             return await self.speak("Done, I've written it. Have a read, as I can get facts wrong.")
         await self.loop.run_in_executor(None, self.computer.set_clipboard, done)
+        if missed:
+            self.outcome = "failed"
+            return await self.speak("I wrote it, but it wouldn't go into that window. It's on your clipboard, so you can "
+                                    "paste it where you want.", show=done[:700])
         await self.speak("Done. It's on your clipboard, ready to paste.", show=done[:700])
 
     async def type_along(self, text: str):
@@ -1712,12 +1927,22 @@ class Brain:
         for n, part in enumerate(parts, 1):
             self.post("heard", f"Step {n} of {len(parts)}: {part}")
             before, kind = c.foreground() or self.target, self.tasks.understand(part)["do"]
-            await self.handle_one(part, routed=True)
+            self.in_steps = True
+            try:
+                await self.handle_one(part, routed=True)
+            finally:
+                self.in_steps = False
             if self.stop_after or n == len(parts):
                 break
-            if kind in ("open", "switch", "web", "file"):
-                if not await self.wait_for_window(before, 8 if kind in ("open", "file") else 3) and kind == "open":
-                    return await self.speak("I stopped there, because the app didn't open.")
+            if self.outcome == "failed":  # the next steps would land in the wrong place
+                rest = parts[n:]
+                print(f"Steps: stopped after step {n}, not done: {rest}", flush=True)
+                return await self.speak("So I stopped there and left the rest.",
+                                        show="Not done:\n" + "\n".join(f"\u2022 {r}" for r in rest))
+            if kind == "open":
+                await asyncio.sleep(0.8)  # it's there (opened() looked): let it finish drawing before keys arrive
+            elif kind in ("switch", "web", "file"):
+                await self.wait_for_window(before, 8 if kind == "file" else 3)
             else:
                 await asyncio.sleep(0.3)
 
@@ -1853,6 +2078,11 @@ class Brain:
                 print(f"Agent step {n}: {step}", flush=True)
                 if step["do"] == "done":
                     said = step.get("say") or "Done."
+                    if history and re.search(A.NO_CHANGE + "$|changed nothing the last time", history[-1]):
+                        print("Agent: says done, but the last step changed nothing", flush=True)
+                        self.outcome = "failed"
+                        return await self.speak("I think that's done, but my last step didn't change anything I could "
+                                                "see. Please have a look.")
                     self.post("mood", "happy")
                     return await self.speak(said)
                 if step["do"] == "fail":
@@ -1871,7 +2101,12 @@ class Brain:
                 if last and A.same(step, last):
                     repeats += 1
                     if repeats >= 2:
+                        self.outcome = "failed"
                         return await self.speak("I keep trying the same thing and it isn't working, so I stopped.")
+                    if step["do"] in ("click", "press", "type") and history and history[-1].endswith(A.NO_CHANGE):
+                        history.append(f"{A.told(step, element)} again -> not done, it changed nothing the last time. "
+                                       "Choose a different step")
+                        continue
                 else:
                     repeats = 0
                 last = step

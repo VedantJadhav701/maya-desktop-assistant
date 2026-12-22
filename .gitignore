@@ -29,3 +29,5 @@ heard/
 tests/cases.local.jsonl
 models/
 training/data.jsonl
+lessons.json
+lessons.tmp

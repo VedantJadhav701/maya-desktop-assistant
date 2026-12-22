@@ -260,5 +260,31 @@ def read_answer(out: str, text: str):
     return to_command(name, args) or None
 
 
+def from_request(text: str):
+    """The other way round, for training on your corrections: "close notepad" -> ("close_app", {"name": "notepad"}).
+    None if the request has no command here, or doesn't come back as the same request."""
+    import tasks
+    got = tasks.understand(text)
+    do, g = got["do"], lambda k: str(got.get(k) or "")
+    call = {
+        "open": ("open_app", {"name": g("name")}), "close": ("close_app", {"name": g("name")}),
+        "switch": ("window", {"action": "switch", "app": g("name")}), "youtube": ("play_youtube", {"query": g("query")}),
+        "keys": ("press_keys", {"keys": "+".join(got.get("keys") or [])}), "type": ("type_text", {"text": g("text")}),
+        "click": ("click", {"target": g("name")}), "web_answer": ("web_search", {"query": g("query")}),
+        "todo_add": ("add_tasks", {"tasks": "; ".join(got.get("items") or [])}), "todo_list": ("list_tasks", {}),
+        "list": ("list_reminders", {}), "whatsapp": ("check_whatsapp", {}), "agent": ("do_task", {"goal": g("goal")}),
+        "whatsapp_chat": ("read_whatsapp_chat", {"name": g("name")}),
+        "wa_send": ("send_whatsapp", {"name": g("name"), "message": g("text")}),
+        "weather": ("weather", {k: g(k) for k in ("place", "day") if g(k)}),
+        "volume": ("set_volume", {"change": g("how") if g("how") in ("up", "down", "mute", "unmute") else g("amount")}),
+    }.get(do)
+    if do == "remind" and (m := re.match(r"remind me (.+?) to (.+)$", tasks.clean(text))):
+        call = "set_reminder", {"when": m[1], "about": m[2]}
+    if not call or any(not v for v in call[1].values()):
+        return None
+    again = tasks.understand(to_command(*call))
+    return call if again["do"] == do and all(again.get(k) == got.get(k) for k in ("name", "query", "keys")) else None
+
+
 def tools_json() -> str:
     return json.dumps(TOOLS)

@@ -322,6 +322,9 @@ def parse(text: str) -> dict:
     return step
 
 
+NO_CHANGE = "nothing changed on screen"
+
+
 def changes(before: tuple, after: tuple) -> str:
     """What a step changed, in a few words for the model: (title, elements) before and after."""
     if before[0] != after[0]:
@@ -329,7 +332,7 @@ def changes(before: tuple, after: tuple) -> str:
     old = {(e["kind"], e["name"], e["value"]) for e in before[1]}
     new = [e for e in after[1] if (e["kind"], e["name"], e["value"]) not in old]
     if not new:
-        return "nothing changed on screen"
+        return NO_CHANGE
     return "now showing: " + ", ".join(f'{e["kind"]} "{e["name"][:30]}"' + (f' = "{e["value"][:20]}"' if e["value"]
                                                                             else "") for e in new[:5])
 

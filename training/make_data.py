@@ -278,6 +278,26 @@ def core(said: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def from_lessons() -> list:
+    """What you taught Maya by correcting her (lessons.json, only on your computer). A few copies of each, said a
+    little differently: real sentences are worth more than made-up ones."""
+    path = HERE.parent / "lessons.json"
+    items = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    rows, used = [], 0
+    for i in items:
+        if not i["sure"]:
+            continue
+        call = commands.from_request(i["means"]) if i["means"] else (None, {})
+        if not call:
+            continue
+        used += 1
+        for said in {i["heard"], *(say(i["heard"]) for _ in range(4))}:
+            rows.append({"said": said, "call": call[0], "args": call[1]})
+    if items:
+        print(f"{used} of {len(items)} lessons used, {len(rows)} examples")
+    return rows
+
+
 def main():
     held = set()
     for name in ("bench.jsonl", "cases.jsonl", "cases.local.jsonl"):
@@ -295,6 +315,9 @@ def main():
             continue
         seen.add(key)
         rows.append({"said": said, "call": name, "args": args})
+    taught = from_lessons()
+    said = {r["said"].lower() for r in taught}
+    rows = [r for r in rows if r["said"].lower() not in said] + taught
     R.shuffle(rows)
     out = HERE / "data.jsonl"
     out.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")

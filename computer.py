@@ -540,6 +540,47 @@ def _uia_selection() -> str:
     return ""
 
 
+def _uia_field():
+    """The text in the box where the cursor is, or None if this app doesn't let it be read. Never a password box."""
+    import uiautomation as auto
+    try:
+        focused = auto.GetFocusedControl()
+        if not focused or focused.IsPassword:
+            return None
+        if pattern := focused.GetPattern(auto.PatternId.TextPattern):
+            text = pattern.DocumentRange.GetText(200_000)
+            return text if len(text) < 200_000 else None
+        if pattern := focused.GetPattern(auto.PatternId.ValuePattern):
+            return pattern.Value or ""
+    except Exception:
+        pass
+    return None
+
+
+def arrived(text: str, before, after):
+    """Did text land in the box? True, False, or None if there's no telling. before and after are what the box held."""
+    if before is None or after is None:
+        return None
+    plain = lambda s: re.sub(r"\W+", "", s.lower())  # apps change quotes, spaces and line ends  # noqa: E731
+    tail = plain(text)[-30:]
+    if not tail:
+        return None
+    if plain(after).count(tail) > plain(before).count(tail):
+        return True
+    return False if plain(after) == plain(before) else None
+
+
+def changed(before, after) -> bool:
+    """Whether two pictures of a window differ. If one is missing the window closed or moved: that is a change."""
+    if before is None or after is None or before.size != after.size:
+        return True
+    a, b = (np.asarray(i.convert("L").reduce(2), dtype=np.int16) for i in (before, after))
+    different = np.abs(a - b) > 12
+    if different.sum() < 4:
+        return False
+    return int(different.any(axis=0).sum()) > 2  # a blinking text cursor is only a thin line
+
+
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", s.lower().replace("&", " and "))).strip()
 

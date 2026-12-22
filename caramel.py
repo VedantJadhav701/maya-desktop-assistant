@@ -76,9 +76,9 @@ class CaramelTokenizer:
 # Caramel-2 Transformer Backbone
 # ---------------------------------------------------------------------------
 
-def _load(path: Path, dtype: torch.dtype) -> Dict[str, torch.Tensor]:
+def _load(path: Path, dtype: torch.dtype, device: torch.device = DEVICE) -> Dict[str, torch.Tensor]:
     """Read tensors one at a time straight to the GPU, so system RAM use stays low."""
-    with safe_open(str(path), framework="pt", device=str(DEVICE)) as f:
+    with safe_open(str(path), framework="pt", device=str(device)) as f:
         return {k: f.get_tensor(k).to(dtype) for k in f.keys()}
 
 
@@ -305,18 +305,28 @@ class CaramelAcousticModel(nn.Module):
             self.stop_head = nn.Linear(b["hidden_size"], 2, bias=False)
 
     def load_checkpoint(self, path: Path) -> None:
-        raw = {(k[len("feat_decoder."):] if k.startswith("feat_decoder.estimator.") else k): v
-               for k, v in _load(path, DTYPE).items()}
-        # Fuse projection weights: fewer GPU calls per layer
-        for k in [k for k in raw if k.endswith(".self_attn.q_proj.weight")]:
-            pre = k[:-len("q_proj.weight")]
-            raw[pre + "qkv_proj.weight"] = torch.cat([raw.pop(pre + f"{n}_proj.weight") for n in "qkv"])
-        for k in [k for k in raw if k.endswith(".mlp.gate_proj.weight")]:
-            pre = k[:-len("gate_proj.weight")]
-            raw[pre + "gate_up_proj.weight"] = torch.cat([raw.pop(pre + f"{n}_proj.weight") for n in ("gate", "up")])
+        # Everything is prepared in system RAM, one piece at a time, and only the finished piece goes to the GPU.
+        # Preparing on the GPU leaves about 500 MB of gaps, and on a 4 GB card that slows down everything else.
+        raw = {}
+        with safe_open(str(path), framework="pt", device="cpu") as f:
+            names = set(f.keys())
+            for k in sorted(names):
+                pre, _, last = k.rpartition(".self_attn.") if ".self_attn." in k else k.rpartition(".mlp.")
+                fuse = {"q_proj.weight": ("self_attn", "qkv", ("q", "k", "v")),
+                        "gate_proj.weight": ("mlp", "gate_up", ("gate", "up"))}.get(last)
+                name = k
+                if fuse:  # fuse projection weights: fewer GPU calls per layer
+                    part, joined, pieces = fuse
+                    name = f"{pre}.{part}.{joined}_proj.weight"
+                    x = torch.cat([f.get_tensor(f"{pre}.{part}.{n}_proj.weight") for n in pieces])
+                elif last in ("k_proj.weight", "v_proj.weight", "up_proj.weight"):
+                    continue  # joined above
+                else:
+                    x = f.get_tensor(k)
+                name = name[len("feat_decoder."):] if name.startswith("feat_decoder.estimator.") else name
+                # The word table is only needed once per line, so it doesn't have to take up GPU memory.
+                raw[name] = x.to(DTYPE).clone() if name.startswith("base_lm.embed_tokens.") else x.to(DEVICE, DTYPE)
         self.load_state_dict(raw, strict=True, assign=True)
-        # The word table is only needed once per line, so it doesn't have to take up GPU memory.
-        self.base_lm.embed_tokens.to("cpu")
         self.requires_grad_(False).eval()
 
 
@@ -332,13 +342,13 @@ class CaramelVocoder:
     """Works on (batch, channels, time). The weights are stored in MLX's channels-last layout."""
 
     def __init__(self, path: Path, rates: List[int]):
-        sd = _load(path, torch.float32)
+        sd = _load(path, torch.float32, torch.device("cpu"))
 
         def chan(name):  # bias, scale or snake parameter, one per channel
-            return sd[name].reshape(1, -1, 1)
+            return sd[name].reshape(1, -1, 1).to(DEVICE)
 
         def conv(name):  # (out, time, in) -> (out, in, time)
-            return sd[name].transpose(1, 2).contiguous()
+            return sd[name].transpose(1, 2).contiguous().to(DEVICE)
 
         self.in0 = (conv("in0.w"), chan("in0.b"), int(sd["in0.w"].shape[0]))
         self.in1 = (conv("in1.w"), chan("in1.b"))
@@ -350,7 +360,7 @@ class CaramelVocoder:
                 rp = f"{bp}.r{ri}"
                 rus.append((chan(f"{rp}.a0"), conv(f"{rp}.w1"), chan(f"{rp}.b1"), int(sd[f"{rp}.w1"].shape[0]),
                             dil, 6 * dil, chan(f"{rp}.a2"), conv(f"{rp}.w3"), chan(f"{rp}.b3")))
-            up_w = sd[f"{bp}.up_w"].permute(2, 0, 1).contiguous()  # (out, time, in) -> (in, out, time)
+            up_w = sd[f"{bp}.up_w"].permute(2, 0, 1).contiguous().to(DEVICE)  # (out, time, in) -> (in, out, time)
             self.blocks.append((chan(f"{bp}.sr_scale"), chan(f"{bp}.sr_bias"), chan(f"{bp}.up_a"), up_w,
                                 chan(f"{bp}.up_b"), stride, math.ceil(stride / 2) * 2 - (stride % 2), rus))
         self.out = (chan("out.a"), conv("out.w"), chan("out.b"))

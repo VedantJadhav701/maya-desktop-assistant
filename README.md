@@ -105,6 +105,13 @@ real names in `tests/cases.local.jsonl`, which isn't pushed. With "Keep my last 
 Reminders are read back before they're saved when something about them is unclear: two times in one
 sentence, "tomorrow" said after midnight, or a long or odd label. Say yes, no, or a new time.
 
+## Fitting on a 4 GB graphics card
+
+Her voice and Whisper have to fit in graphics memory together. When they don't, Windows moves part of them to
+system RAM and Whisper takes 3 to 6 seconds a sentence instead of 0.4. So the voice is prepared in system RAM and
+goes to the GPU without gaps (`load_checkpoint` in `caramel.py`), which saves about 350 MB. If the log shows
+"Early words in" thousands of ms, look at `nvidia-smi` first.
+
 ## The small command model
 
 What the rules don't understand goes to FunctionGemma 270M, trained on Maya's own commands (`commands.py`). It

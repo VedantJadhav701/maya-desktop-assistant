@@ -12,6 +12,7 @@ import asyncio
 import json
 import ctypes
 import ctypes.wintypes
+import difflib
 import math
 import os
 import queue
@@ -78,8 +79,15 @@ SEND_NOW = re.compile(r"(?:(?:okay|ok|now|and|so|please|yes|just|you can) )*(?:(
                       r"(?: (?:it|this|that|button|(?:the |this |that )?message))?(?: now| please)*")
 
 
+HINTS = "Open Notepad. Close Notepad. Calculator, Google Chrome, WhatsApp, VS Code, File Explorer"
+JUST_TELL = re.compile(r"^[^.!?]{0,40}[,.!?]\s*(?:just |please |so |and )*((?:tell|give|sing) (?:me|us)\b.{3,80})$", re.I)
+
+
 def hollow(answer: str, said: str) -> bool:
     """The small chat model, given a request it can't do, repeats it or says it did it. That's worse than no answer."""
+    echo, heard = (" ".join(re.findall(r"[\w']+", x.lower())) for x in (answer, said))
+    if len(echo.split()) >= 3 and f" {echo} " in f" {heard} ":
+        return True
     asked = re.search(r"\b(?:what|who|how|can|do|does|are|is) (?:you|maya|else)\b|\bwhat can\b", said, re.I)
     if ABOUT_HERSELF.match(answer.strip()) and not asked:
         return True
@@ -277,6 +285,7 @@ class Brain:
         self.turns, self.turned_at, self.replies = [], 0.0, []  # the last few (what you said, what Maya said)
         self.last = None  # how the last request went, for "no, I meant..."
         self.outcome, self.guessed, self.lesson = "", "", None  # this request: "failed", what a model took it as
+        self.city_ask = None  # (when, the weather request) while she asks which city
         self.head, self.heading = None, None  # the app opened while you were still talking, and the task doing it
         self.wa_about = None  # (when, chat name): who "him" is
         self.wa_yours = False  # the message waiting for your OK was typed by you
@@ -531,6 +540,8 @@ class Brain:
                     print("Not acted on: too unsure of the words", flush=True)
                     self.post("note", "I couldn't make that out, so I left it. Say it again if it was for me.")
                     text = ""
+                elif not self.by_hand and (again := await self.listen_again(audio, text)):
+                    text = again
                 if not re.search(r"\w", text):
                     noises += 1
                     if noises >= 2:
@@ -640,6 +651,39 @@ class Brain:
                 turn, loud, early, tries = None, 0, None, 0  # just a noise: keep listening
                 recent.clear()
                 self.set("listening")
+
+    def doubtful(self, text: str) -> bool:
+        """Do these words make no sense as they are: an app that isn't there, weather "in that way"?"""
+        tasks = self.tasks
+        for part in tasks.steps(text) or [text]:
+            i = tasks.understand(part)
+            name = i.get("name") or ""
+            if i["do"] in ("open", "close", "switch") and name and not i.get("this") and not self.apps.find(name) and \
+                    not tasks.find_windows(name, self.apps)[0]:
+                return True
+            if i["do"] == "chat" and self.apps.heard_in(part):
+                return True
+        return False
+
+    async def listen_again(self, audio, text: str) -> str:
+        """Words that make no sense get a second listen, with the names of apps and your own words as a hint.
+        Not always: with a hint, Whisper hears words from it in silence. "" keeps the first words."""
+        if self.waiting() or not re.search(r"\w", text) or len(audio) > 16000 * 12:
+            return ""
+        try:
+            if not await self.loop.run_in_executor(None, self.doubtful, text):
+                return ""
+            hint = ", ".join([HINTS] + self.words.all()[:12]) + "."
+            new = self.words.fix(await self.models.transcribe(audio, hint))[0]
+            plain = [re.sub(r"\b(?:open|close|the|so|and)\b|[^a-z0-9]", "", x.lower()) for x in (text, new)]
+            alike = max(difflib.SequenceMatcher(None, *x).ratio() for x in (plain, [self.tasks.sound_bones(p) for p in plain]))
+            good = plain[0] != plain[1] and alike >= 0.55 and self.tasks.understand(new)["do"] != "chat" and \
+                not await self.loop.run_in_executor(None, self.doubtful, new)
+            print(f"Listened again: {new!r} ({'used' if good else 'not used'}, {alike:.2f} alike)", flush=True)
+            return new if good else ""
+        except Exception as exc:
+            print(f"Listen again: {exc!r}", flush=True)
+            return ""
 
     async def head_start(self, audio) -> bool:
         """You're still talking. If it starts with "open <app> and", open it now. True: worth looking again."""
@@ -754,7 +798,7 @@ class Brain:
         now = time.time()
         return bool(self.dictating or self.typing or self.pending or any(
             x and now - x[0] < s for x, s in ((self.check_reminder, 120), (self.wa_draft, 180), (self.wa_ask, 90),
-                                              (self.agent_hold, 90), (self.to_click, 60), (self.meant, 60))))
+                                              (self.agent_hold, 90), (self.to_click, 60), (self.meant, 60), (self.city_ask, 60))))
 
     async def correction(self, text: str):
         """If this corrects the last request: the request you meant, or "" once it's dealt with. None if it isn't one."""
@@ -869,6 +913,13 @@ class Brain:
         if self.seen_hits and time.time() - self.seen_at < 300 and not busy and (m := re.fullmatch(
                 r"(?:open|show|bring up|go to) (?:it|that|that one|this one|the (\w+)(?: one)?)(?: please)?", t)):
             return await self.open_seen(m[1] or "first")
+        if self.city_ask:
+            (when, asked), self.city_ask = self.city_ask, None
+            city = re.sub(r"^(?:(?:in|for|it's|its|i said|i meant|the city is|weather in)\s+)+", "", t).strip(" .!?")
+            if time.time() - when < 60 and not busy and re.fullmatch(r"[a-z][a-z' -]{2,30}", city) and \
+                    len(city.split()) <= 3 and tasks.understand(text)["do"] in ("chat", "weather") and \
+                    not re.match(r"(?:no|nothing|never|leave|forget|cancel|stop)\b", city):
+                return await self.weather({**asked, "place": city.title()})
         if self.wa_draft and time.time() - self.wa_draft[0] < 180 and not busy:
             when, name, draft = self.wa_draft
             new = tasks.understand(text)
@@ -958,6 +1009,12 @@ class Brain:
                 followup.same_kind(before["do"], tasks.understand(new)["do"]):
             text, t = new, tasks.clean(new)  # "add it to my tasks" -> "add call the bank to my tasks"
             self.post("heard", text)
+        if not busy and re.search(r"\btyping\b", t) and (
+                into := await self.loop.run_in_executor(None, tasks.typing_in, text, self.apps)):
+            app, words = into
+            there = await self.loop.run_in_executor(None, tasks.find_windows, app, self.apps)
+            return await self.run_steps([f"{'switch to' if there[0] else 'open'} {app}",
+                                         f"type {words}" if words else "start typing"])
         if not busy and tasks.understand(text)["do"] not in self.WHOLE and (parts := tasks.steps(text)):
             return await self.run_steps(parts)
         return await self.handle_one(text)
@@ -1094,6 +1151,8 @@ class Brain:
                 return await self.speak("I couldn't find that one on your list. Say, what are my tasks, to hear them.")
         elif intent["do"] == "close":
             return await self.close_app(intent)
+        elif intent["do"] == "clear_text":
+            return await self.clear_text(intent["name"])
         elif intent["do"] == "volume":
             return await self.volume(intent)
         elif intent["do"] == "cancel":
@@ -1324,7 +1383,8 @@ class Brain:
         tasks = self.tasks
         if time.time() - self.talked > HISTORY_IDLE:
             self.history = []
-        self.history = self.history[-8:] + [{"role": "user", "content": text}]
+        ask = m[1] if (m := JUST_TELL.match(text.strip())) else text  # "not bad, just tell me a joke": it repeats that
+        self.history = self.history[-8:] + [{"role": "user", "content": ask}]
         now = datetime.now().strftime("%A, %B %d, %Y, %I:%M %p")
         facts = self.memory.all()
         known = [{"role": "system", "content": "Things the user asked you to remember, in their words:\n" +
@@ -1709,6 +1769,14 @@ class Brain:
     async def type_along(self, text: str):
         """Voice typing: each thing you say is typed where your cursor is, until you say stop typing."""
         tasks, t = self.tasks, self.tasks.clean(text)
+        if m := re.match(r"(?:(?:okay|ok|so|now|and|please),? )*stop typing,? (?:and |then )+(.{3,})$", t):
+            self.typing = False  # "stop typing and close notepad"
+            return await self.handle(m[1])
+        want = tasks.understand(text) if len(t.split()) <= 5 else {"do": ""}
+        if want["do"] == "close" and want["name"] and (await self.loop.run_in_executor(
+                None, tasks.find_windows, want["name"], self.apps))[0]:
+            self.typing = False  # "close notepad", said while typing into it
+            return await self.handle(t)
         if len(t.split()) <= 6 and STOP_TYPING.search(t):
             self.typing, self.stop_after = False, True
             return await self.done("Stopped typing")
@@ -1753,6 +1821,32 @@ class Brain:
         self.post("reply", "Typed: " + out.strip(), True)
         if n < len(out):
             self.typing = False
+
+    async def clear_text(self, name: str):
+        """Empty the box you're writing in. Undo brings it back, and it only happens where the cursor is in text."""
+        c, run = self.computer, self.loop.run_in_executor
+        hwnd = self.aim()
+        if name:
+            hits, name = await run(None, self.tasks.find_windows, name, self.apps)
+            if not hits:
+                self.outcome = "failed"
+                return await self.speak(f"I don't see {name} open right now.")
+            hwnd = hwnd if hwnd in hits else hits[0]
+        if not hwnd or not await run(None, c.bring, hwnd):
+            return await self.speak("Click in the text first, then ask me again.")
+        await asyncio.sleep(0.2)
+        if c.foreground() != hwnd or not await self.on_ui(c.in_text_box):  # never another window's text
+            self.outcome = "failed"
+            return await self.speak("I'm not sure the cursor is in the text. Click in it, then ask me again.")
+        await run(None, c.press, ["ctrl", "a"])
+        await run(None, c.press, ["delete"])
+        await asyncio.sleep(0.3)
+        left = await self.field()
+        print(f"Cleared the text: {'empty now' if left is not None and not left.strip() else 'not sure it worked'}", flush=True)
+        if left is not None and left.strip():
+            self.outcome = "failed"
+            return await self.speak("I tried to clear it, but there's still text there.")
+        await self.speak("Cleared. Say undo if you want it back.")
 
     async def screen(self, intent: dict):
         """Read, explain or rewrite text: what you selected, what you copied, or what the window shows."""
@@ -1927,6 +2021,9 @@ class Brain:
 
     async def weather(self, intent: dict):
         self.set("thinking")
+        if self.tasks.VAGUE_PLACE.match(intent["place"] or "-"):  # "in that way": a city she didn't catch
+            self.city_ask = (time.time(), intent)
+            return await self.speak("I didn't catch the city. Which one?")
         place = intent["place"] or self.home()
         if intent["place"]:
             self.weather_place = intent["place"]

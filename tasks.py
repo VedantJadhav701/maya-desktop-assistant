@@ -143,6 +143,13 @@ def norm(name: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", name.lower().replace("&", " and "))).strip()
 
 
+def sound_bones(name: str) -> str:
+    """How a name sounds without its vowels, with sound-alike letters made the same: Whisper writes "Notepad" as
+    "not bad" or "NotFad", and all three are "ntpt"."""
+    s = re.sub(r"[^a-z]", "", name.lower()).translate(str.maketrans("bfvdgcqzm", "ppptkkksn"))
+    return re.sub(r"(.)\1+", r"\1", s[:1] + re.sub(r"[aeiouyhw]", "", s[1:]))
+
+
 class Apps:
     """Everything in the Start menu, found by the name you say."""
 
@@ -201,7 +208,19 @@ class Apps:
         close = difflib.get_close_matches(target.replace(" ", ""), list(squashed), n=1, cutoff=0.8)
         if close:
             return "app", squashed[close[0]][1], squashed[close[0]][2]
+        bones = sound_bones(q)
+        if len(bones) >= 4:  # "not bad" is Notepad
+            for n, name, appid in apps:
+                if sound_bones(n) == bones:
+                    return "app", name, appid
         return None
+
+    def heard_in(self, text: str) -> bool:
+        """Do some words sound like an everyday app, without being its name? ("but not bad")"""
+        words = norm(text).split()
+        names = {sound_bones(n): n for n in COMMANDS if len(sound_bones(n)) >= 4}
+        spans = [" ".join(words[i:i + k]) for k in (1, 2) for i in range(len(words) - k + 1)]
+        return any((n := names.get(sound_bones(s))) and n.replace(" ", "") != s.replace(" ", "") for s in spans)
 
     @staticmethod
     def launch(kind: str, target: str):
@@ -222,7 +241,42 @@ class Apps:
 def sure_app(said: str, found: tuple) -> bool:
     """Is what Apps.find found really what was said, not a sound-alike? For opening it before the sentence is over."""
     q = norm(said)
-    return q in ALIASES or q in COMMANDS or set(q.split()) <= set(norm(found[1]).split())
+    return q in ALIASES or q in COMMANDS or set(q.split()) <= set(norm(found[1]).split()) or \
+        (len(sound_bones(q)) >= 4 and sound_bones(q) == sound_bones(found[1]))
+
+
+VAGUE_PLACE = re.compile(r"(?:(?:that|this|the|a) (?:way|place|city|area|one|town|day)|there|here|it|that|this|way)$")
+START_TYPING = re.compile(r"^\W*(?:(?:so|now|okay|ok|and|then|please|can you|you can)\W+)*(?:start|begin) typing (?:on|in|into|inside)"
+                          r" (?:the |my )?(.+)$", re.I | re.S)
+CLEAR_TEXT = re.compile(
+    r"^(?:(?:uh|um|so|now|okay|ok|and|please|can you|you can)[, ]+)*(?:delete|remove|erase|clear)(?:,? (?:uh|um))*,? "
+    r"(?=(?:.*\b(?:all|everything|whole|text|contents?)\b))(?:(?:all|everything|whole|of|the|that|this|uh|um|things?|text|words|"
+    r"stuff|contents?|writing|written|is)\b[, ]*)+(?:(?:on|in|from|inside) (?:the |my )?([\w ]{2,25}))?$")
+NOT_TEXT = re.compile(r"\b(?:downloads?|desktop|folders?|files?|documents|pictures|recycle|trash|bin|lists?|tasks?|reminders?|"
+                      r"memory|chats?|inbox|e?mails?|recordings?|history|saved|drive|laptop|computer|pc|whatsapp)\b")
+
+
+def clear_text_request(t: str):
+    """"delete all the things on Notepad", "clear the text": empty the box you're writing in. Never files or lists."""
+    m = CLEAR_TEXT.match(t.strip(" .!?"))
+    if not m or NOT_TEXT.search(t) or (not m[1] and not re.search(r"\b(?:text|contents?|writing|written|words)\b", t)):
+        return None  # "delete everything" could be anything
+    return {"do": "clear_text", "name": (m[1] or "").strip()}
+
+
+def typing_in(text: str, apps: "Apps"):
+    """"start typing on Notepad. We'll meet at ten" -> ("notepad", "We'll meet at ten"), or None."""
+    m = START_TYPING.match(text)
+    words = m[1].split() if m else []
+    for k in range(min(3, len(words)), 0, -1):
+        said = " ".join(words[:k]).strip(" .,!?:;")
+        found = apps.find(said)
+        if found and found[0] in ("app", "command") and sure_app(said, found):
+            while k > 1 and norm(words[k - 1]) not in norm(found[1]).split() and \
+                    (less := apps.find(" ".join(words[:k - 1]).strip(" .,!?:;"))) and less[2] == found[2]:
+                k -= 1  # "Notepad. We": the "We" is what to type
+            return norm(found[1]), " ".join(words[k:]).strip()
+    return None
 
 
 # ---- Time ---------------------------------------------------------------------
@@ -1292,6 +1346,8 @@ def memory_request(t: str, original: str = ""):
         if original and words and (k := re.search(r"\b" + r"\W+".join(words) + r"\b", original, re.I)):
             fact = original[k.start():k.end()]  # keep your capitals: "Riya", not "riya"
         return {"do": "remember", "fact": fact}
+    if clear := clear_text_request(t):
+        return clear
     if m := FORGET.match(t):
         what = m[1].strip(" .!?")
         if re.search(r"\b(?:tasks?|list|to-?do|reminders?|timers?|alarms?)\b", what):

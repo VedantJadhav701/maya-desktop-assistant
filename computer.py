@@ -557,6 +557,17 @@ def _uia_field():
     return None
 
 
+def in_text_box() -> bool:
+    """Is the cursor in something you write in? Then "select all, delete" removes words, never files."""
+    import uiautomation as auto
+    try:
+        focused = auto.GetFocusedControl()
+        return bool(focused) and not focused.IsPassword and focused.ControlTypeName in ("EditControl", "DocumentControl") \
+            and window_exe(foreground() or 0).lower() != "explorer.exe"
+    except Exception:
+        return False
+
+
 def arrived(text: str, before, after):
     """Did text land in the box? True, False, or None if there's no telling. before and after are what the box held."""
     if before is None or after is None:

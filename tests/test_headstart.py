@@ -17,7 +17,7 @@ import overlay  # noqa: E402
 import tasks  # noqa: E402
 
 APPS = {"notepad": ("app", "Notepad", "np"), "whatsapp": ("app", "WhatsApp", "wa"), "youtube": ("site", "YouTube", "yt"),
-        "note bad": ("app", "Notepad", "np")}  # the last one is a guess at a sound-alike
+        "note book": ("app", "Notepad", "np")}  # the last one is a guess at a sound-alike
 WORD = 10  # microphone frames per word, about 0.3 s
 bad = 0
 
@@ -109,7 +109,9 @@ talk("politely", "can you open notepad and then type hello from here", ["np"], [
 talk("before a message", "open whatsapp and message Sam that I will be late", ["wa"], ["wa"])
 talk("one step waits for the end", "open notepad", [], ["np"])
 talk("websites wait: the video opens the page itself", "open youtube and play some lofi music for me", [], [])
-talk("a guess at a name waits", "open note bad and what is the time over there", [], [])
+talk("a guess at a name waits", "open note book and what is the time over there", [], [])
+APPS["not bad"] = APPS["notepad"]
+talk("Notepad, as Whisper writes it", "open not bad and type hello from the meeting room", ["np"], ["np"])
 talk("don't", "don't open notepad and tell me a story instead please", [], [])
 talk("teaching isn't doing", "when I say work mode open notepad and be quiet", [], [])
 talk("your own lesson decides", "open notepad and type hello from the meeting room", [], ["np"],

@@ -135,6 +135,12 @@ Where an app doesn't let its text be read, she can't tell, and stays quiet.
 `python tests/test_lessons.py` and `python tests/test_corrections.py` check the learning, and
 `python tests/test_messages.py` plays whole conversations about sending a message, against a pretend WhatsApp.
 
+## Hearing app names
+
+Whisper can write "Notepad" as "not bad". App names are matched by sound, and words that make no sense get a second
+listen with app names and your own words as a hint. The hint isn't always on, because with it Whisper hears those words
+in silence. `python tests/test_listening.py` checks it.
+
 ## Acting while you're still talking
 
 Say "open notepad and type we'll meet at ten" and Notepad opens at the "and", while you finish the sentence. After

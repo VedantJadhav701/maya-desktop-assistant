@@ -98,7 +98,7 @@ def talk(name, lines, sent=(), box="", spoke="", opened="Myself", front=WA, abou
         m = overlay.Brain(None, lambda *a, **k: None)
         m.tasks, m.lessons, m.whatsapp, m.computer = tasks, lessons.Lessons(Path(folder) / "l.json"), phone, Computer(phone)
         m.loop, m.by_hand, m.target = asyncio.get_running_loop(), False, front
-        m.aim = lambda: phone.front
+        m.aim, m.apps = lambda: phone.front, None
         m.wa_about = (time.time(), about) if about else None
 
         async def speak(text, **k):

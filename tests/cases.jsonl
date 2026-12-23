@@ -108,3 +108,5 @@
 {"said": "you should see a doctor", "do": "model"}
 {"said": "did you message him", "do": "model"}
 {"said": "remind me to reply to Rohan at 5 pm", "do": "remind"}
+{"said": "Uh, uh, delete all the, uh, things on Notepad.", "do": "clear_text", "name": "notepad"}
+{"said": "delete all the text", "do": "clear_text", "name": ""}

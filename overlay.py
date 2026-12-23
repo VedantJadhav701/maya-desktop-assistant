@@ -43,7 +43,7 @@ QUICK = {"keys", "volume", "media", "window", "switch", "open"}  # done on this 
 UNFINISHED = re.compile(r"\b(?:and|then|to|the|a|an|with|in|on|for|of|my|this|that|open)$")
 HISTORY_IDLE = 600  # after 10 quiet minutes, small talk starts fresh
 SLEPT = timedelta(minutes=3)  # a longer gap in the clock means the laptop slept; shorter naps get no hello
-UNSURE, UNSURE_SECONDS = -0.8, 4  # Whisper guessing at several seconds of sound: people talking nearby, a film.
+UNSURE, UNSURE_SECONDS = -0.8, 4  # her ears guessing at several seconds of sound: people talking nearby, a film.
 # Real requests scored -0.28 to -0.65, a conversation across the room -0.85 and lower.
 # Acting while you're still talking: "open notepad and..." opens Notepad at the "and". The idea is from OpenDive
 # (github.com/sahilmahendrakar/opendive). Only opening an app is done early: anything else waits for the whole sentence.
@@ -523,7 +523,7 @@ class Brain:
                 self.set("thinking")
                 early = text is not None
                 if not early:
-                    text = await self.models.transcribe(audio)  # no hint words: on a noise, Whisper would say them
+                    text = await self.models.transcribe(audio, check=True)  # no hint words: on a noise, Whisper would say them
                 sure = getattr(text, "sure", 0.0)
                 print(f"Heard: {text!r} ({len(audio) / 16000:.1f}s{', early' if early else ''}, sure {sure:.2f})", flush=True)
                 raw = text
@@ -579,7 +579,7 @@ class Brain:
             self.set("sleeping")
 
     async def listen(self, timeout: float):
-        """What you say next, as (audio, text). Whisper starts during the pause at the end, so the words are
+        """What you say next, as (audio, text). Writing it down starts during the pause at the end, so the words are
         usually ready when the pause is over; text is None if it couldn't start early. A whole command that
         needs no model ends the pause after 0.3 s instead of 0.7 s."""
         from assistant import MAX_TURN_FRAMES, PRE_ROLL, START_FRAMES
@@ -594,7 +594,7 @@ class Brain:
         quick_ok = not (self.dictating or self.typing or self.pending or self.wa_draft or self.wa_ask)
         give_up = time.monotonic() + timeout
 
-        def ready():  # the early words, once Whisper has them
+        def ready():  # the early words, once they're written down
             if early and early.done() and not early.cancelled() and early.exception() is None:
                 return early.result()
             return None
@@ -631,7 +631,7 @@ class Brain:
             if quiet == EARLY_FRAMES and not early and tries < 2 and len(turn) <= EARLY_MAX \
                     and voiced >= VOICED_FRAMES:
                 tries += 1
-                early = asyncio.ensure_future(self.models.transcribe(np.concatenate(turn)))
+                early = asyncio.ensure_future(self.models.transcribe(np.concatenate(turn), check=True))
                 early_at = time.monotonic()
                 early.add_done_callback(lambda f, at=early_at: print(
                     f"Early words in {(time.monotonic() - at) * 1000:.0f} ms", flush=True))
@@ -667,7 +667,8 @@ class Brain:
 
     async def listen_again(self, audio, text: str) -> str:
         """Words that make no sense get a second listen, with the names of apps and your own words as a hint.
-        Not always: with a hint, Whisper hears words from it in silence. "" keeps the first words."""
+        Whisper does it, as Nano takes no hint; the first time, it only starts loading. Not always: with a hint,
+        Whisper hears words from it in silence. "" keeps the first words."""
         if self.waiting() or not re.search(r"\w", text) or len(audio) > 16000 * 12:
             return ""
         try:
@@ -675,6 +676,8 @@ class Brain:
                 return ""
             hint = ", ".join([HINTS] + self.words.all()[:12]) + "."
             new = self.words.fix(await self.models.transcribe(audio, hint))[0]
+            if not new:
+                return ""
             plain = [re.sub(r"\b(?:open|close|the|so|and)\b|[^a-z0-9]", "", x.lower()) for x in (text, new)]
             alike = max(difflib.SequenceMatcher(None, *x).ratio() for x in (plain, [self.tasks.sound_bones(p) for p in plain]))
             good = plain[0] != plain[1] and alike >= 0.55 and self.tasks.understand(new)["do"] != "chat" and \

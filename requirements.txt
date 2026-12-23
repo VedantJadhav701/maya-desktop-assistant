@@ -1,7 +1,7 @@
 # Install PyTorch with CUDA first, from https://pytorch.org (Maya was built on torch 2.5.1 + CUDA 12.1).
 # Then: pip install -r requirements.txt
 
-# Voice (Caramel-2 text to speech, Whisper speech to text)
+# Voice (Caramel-2 text to speech, Cohere Nano speech to text, Whisper as its backup)
 tokenizers>=0.22
 safetensors>=0.4
 huggingface-hub>=0.36
@@ -11,6 +11,8 @@ soundfile>=0.13
 pyloudnorm>=0.2
 sounddevice>=0.5
 PyAudioWPatch>=0.2.12      # what the computer plays, for meeting notes
+transcribe-cpp==0.6.0       # runs Cohere Nano on the processor
+transcribe-cpp-native==0.6.0
 faster-whisper>=1.2
 onnxruntime>=1.20          # voice activity detection
 

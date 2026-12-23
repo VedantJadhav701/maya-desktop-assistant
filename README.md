@@ -60,7 +60,7 @@ It was built for, and runs on, a laptop with a 4 GB RTX 3050.
 
 | Part | What it uses |
 | --- | --- |
-| Speech to text | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `small.en` on the GPU |
+| Speech to text | [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) on the CPU, through [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (`ears.py`). Whisper `large-v3-turbo` is the backup |
 | Voice | Caramel-2, 1.1B parameters, ported from MLX to PyTorch + CUDA (`caramel.py`) |
 | Thinking | [Ollama](https://ollama.com) on the CPU: `qwen3:1.7b` for chat and routing, and optionally a small trained model for commands |
 | Seeing | `qwen3-vl:2b-instruct` for screenshots (falls back to `qwen3.5:2b`), Windows OCR for text on screen |
@@ -135,23 +135,39 @@ Where an app doesn't let its text be read, she can't tell, and stays quiet.
 `python tests/test_lessons.py` and `python tests/test_corrections.py` check the learning, and
 `python tests/test_messages.py` plays whole conversations about sending a message, against a pretend WhatsApp.
 
+## Her ears
+
+Cohere Nano replaced Whisper large-v3-turbo in December 2026. Measured on one laptop (i5-12450H), CPU only:
+
+| | Nano | Whisper turbo |
+| --- | --- | --- |
+| 17 recorded commands, every word right | 12 | 9 |
+| Word errors on the same 33 clips of [Indian English](https://huggingface.co/datasets/VoiceArena/MonsoonASR-Open-ASR-leaderboard-en-IN) | 3.0% | 4.6% |
+| Time for a command, median | 0.23 s | 8.5 s (about 0.6 s on the GPU) |
+
+It needs three things from `ears.py`: noise too quiet to hear, because in perfect silence it makes up a sentence; clock
+times as digits, because it writes "ten thirty"; and a way to tell how sure it is, because it doesn't say. For that,
+clips of 4 seconds and more are heard twice, once slightly faster: clear speech gives the same words, a crowd or a film
+doesn't. The model (about 530 MB) is downloaded to `models/` the first time. Whisper loads only if Nano fails, or for a
+second listen. To use only Whisper, set `MAYA_EARS=large-v3-turbo`. `python tests/test_ears.py` checks all of this.
+
 ## Hearing app names
 
-Whisper can write "Notepad" as "not bad". App names are matched by sound, and words that make no sense get a second
-listen with app names and your own words as a hint. The hint isn't always on, because with it Whisper hears those words
-in silence. `python tests/test_listening.py` checks it.
+Speech to text can write "Notepad" as "not bad". App names are matched by sound, and words that make no sense get a second
+listen by Whisper, with app names and your own words as a hint. The hint isn't always on, because with it Whisper hears
+those words in silence. The first time, Whisper only starts loading, so the second listen works from the next time on. `python tests/test_listening.py` checks it.
 
 ## Acting while you're still talking
 
 Say "open notepad and type we'll meet at ten" and Notepad opens at the "and", while you finish the sentence. After
-about a second of speech Whisper takes a first look at the words so far. Only opening an app you clearly named is done
+about a second of speech Maya takes a first look at the words so far. Only opening an app you clearly named is done
 early, because it's harmless; typing, sending and closing always wait for the whole sentence. The idea comes from
 [OpenDive](https://github.com/sahilmahendrakar/opendive), a voice assistant for the Mac.
 `python tests/test_headstart.py` checks it.
 
 ## Fitting on a 4 GB graphics card
 
-Her voice and Whisper have to fit in graphics memory together. When they don't, Windows moves part of them to
+Her voice has the graphics card to itself until Whisper is needed. Then both have to fit. When they don't, Windows moves part of them to
 system RAM and Whisper takes 3 to 6 seconds a sentence instead of 0.4. So the voice is prepared in system RAM and
 goes to the GPU without gaps (`load_checkpoint` in `caramel.py`), which saves about 350 MB. If the log shows
 "Early words in" thousands of ms, look at `nvidia-smi` first.

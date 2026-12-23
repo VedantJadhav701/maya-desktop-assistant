@@ -43,7 +43,7 @@ class Ears:
     def __init__(self, words):
         self.words = words
 
-    async def transcribe(self, audio):
+    async def transcribe(self, audio, check=False):
         voiced = int((audio.reshape(-1, 512)[:, 0] > 0).sum())
         await asyncio.sleep(0)
         return overlay.__dict__.get("Heard", str)(" ".join(self.words[:max(1, voiced // WORD)]))

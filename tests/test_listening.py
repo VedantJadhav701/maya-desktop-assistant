@@ -55,7 +55,7 @@ def maya(folder, second=""):
     m.loop = asyncio.get_running_loop()
 
     class Ears:
-        async def transcribe(self, audio, hint=None):
+        async def transcribe(self, audio, hint=None, check=False):
             m.hints.append(hint)
             return second
 

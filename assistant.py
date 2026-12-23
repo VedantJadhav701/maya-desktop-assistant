@@ -1,6 +1,6 @@
 """Call Caramel: a voice agent you talk to like a phone call. Everything runs on this computer.
 
-Browser microphone -> Silero (are you talking?) -> Whisper (what did you say?)
+Browser microphone -> Silero (are you talking?) -> Cohere Nano (what did you say?)
 -> a local model in Ollama (what to answer) -> Caramel-2 (say it) -> browser speakers
 """
 
@@ -25,11 +25,12 @@ import onnxruntime
 import torch
 from aiohttp import web
 from faster_whisper import WhisperModel
-EARS = os.environ.get("MAYA_EARS", "large-v3-turbo")  # the speech-to-text model
 from num2words import num2words
 
 from caramel import SAMPLE_RATE, STYLES, VOICES, CaramelEngine
 
+EARS = os.environ.get("MAYA_EARS", "nano")  # "nano" (ears.py), or a Whisper model such as large-v3-turbo
+WHISPER = "large-v3-turbo" if EARS == "nano" else EARS  # with Nano, only the backup
 ROOT = Path(__file__).resolve().parent
 OLLAMA = "http://127.0.0.1:11434"
 # Live audio skips mastering, so level it here. Keep it modest: Windows sound effects can add 5 to 8 dB, then clip.
@@ -139,42 +140,64 @@ class SpeechDetector:
 
 
 class Heard(str):
-    """What Whisper wrote down, and how sure it was: near 0 is certain, below about -0.8 is mostly guessing."""
+    """What her ears wrote down, and how sure they were: near 0 is certain, below about -0.8 is mostly guessing."""
     sure = 0.0
 
 
 class Models:
-    """The voice and the ears share the GPU, so they take turns on one thread."""
+    """The voice runs on the GPU and the ears on the processor, each on a thread of its own, so she can listen while
+    she talks. Whisper is the backup: it shares the GPU and its thread, and loads only when it's needed."""
 
     def __init__(self, llm: str):
         self.llm = self.loaded = llm
         self.keep_alive = "30m"  # how long Ollama keeps the chat model in RAM after its last use
         self.gpu = ThreadPoolExecutor(max_workers=1)
-        self.gpu.submit(self._load).result()
+        self.cpu = ThreadPoolExecutor(max_workers=1)
+        self.nano = self.whisper = self.fetching = None
+        ears = self.cpu.submit(self._load_nano) if EARS == "nano" else None
+        self.gpu.submit(self._load_voice).result()
+        if ears:
+            ears.result()
+        if self.nano is None:
+            self.gpu.submit(self._load_whisper).result()
 
-    def _load(self):
+    def _load_nano(self):
+        try:
+            from ears import Nano
+            nano = Nano()
+            nano(np.zeros(MIC_RATE, dtype=np.float32))
+            self.nano = nano
+            print("Ears: Cohere Nano, on the processor", flush=True)
+        except Exception as exc:
+            print(f"Ears: Cohere Nano didn't load ({exc!r}), so Whisper it is", flush=True)
+
+    def _load_voice(self):
         self.voice = CaramelEngine()
-        self.whisper = None
+        for _ in self.voice.stream("Just warming up.", steps=STEPS):
+            pass
+
+    def _load_whisper(self):
+        if self.whisper:
+            return
         if torch.cuda.is_available():
             # large-v3-turbo hears Indian English and command words far better than small.en (73 vs 67 key
             # words on an en-IN test), for ~0.4 s more per sentence. If the GPU is too full, small.en.
-            for name in (EARS, "small.en"):
+            for name in (WHISPER, "small.en"):
                 try:
-                    self.whisper = WhisperModel(name, device="cuda", compute_type="int8_float16")
-                    self.whisper.transcribe(np.zeros(MIC_RATE, dtype=np.float32), language="en")
-                    print(f"Ears: {name}", flush=True)
+                    whisper = WhisperModel(name, device="cuda", compute_type="int8_float16")
+                    whisper.transcribe(np.zeros(MIC_RATE, dtype=np.float32), language="en")
+                    self.whisper = whisper
+                    print(f"{'Backup ears' if self.nano else 'Ears'}: {name}", flush=True)
                     break
                 except Exception as exc:
                     print(f"Ears: {name} didn't load ({exc!r})", flush=True)
-                    self.whisper = None
                     torch.cuda.empty_cache()
         if self.whisper is None:
             self.whisper = WhisperModel("small.en", device="cpu", compute_type="int8")
-        for _ in self.voice.stream("Just warming up.", steps=STEPS):
-            pass
         self._transcribe(np.zeros(MIC_RATE, dtype=np.float32))
 
     def _transcribe(self, audio: np.ndarray, hint: str = None) -> str:
+        self._load_whisper()
         segments, _ = self.whisper.transcribe(audio, language="en", beam_size=1, condition_on_previous_text=False,
                                               initial_prompt=hint)
         kept = [s for s in segments if s.no_speech_prob < 0.6]
@@ -183,9 +206,23 @@ class Models:
             heard.sure = sum(s.avg_logprob * (s.end - s.start) for s in kept) / max(0.1, sum(s.end - s.start for s in kept))
         return heard
 
-    async def transcribe(self, audio: np.ndarray, hint: str = None) -> str:
-        """hint: words you expect to hear, so Whisper picks them over sound-alikes."""
-        return await asyncio.get_running_loop().run_in_executor(self.gpu, self._transcribe, audio, hint)
+    async def transcribe(self, audio: np.ndarray, hint: str = None, check: bool = False) -> str:
+        """hint: words you expect to hear, so they win over sound-alikes. Only Whisper can use one; when it isn't loaded
+        yet, it starts loading for next time and this returns "".
+        check: also find out how sure the words are (.sure), which listens twice to clips of 4 seconds and more."""
+        loop = asyncio.get_running_loop()
+        if self.nano and not hint:
+            try:
+                text, sure = await loop.run_in_executor(self.cpu, self.nano, audio, check)
+                heard = Heard(text)
+                heard.sure = sure
+                return heard
+            except Exception as exc:
+                print(f"Ears: Cohere Nano failed ({exc!r}), asking Whisper", flush=True)
+        elif self.nano and not self.whisper:
+            self.fetching = self.fetching or self.gpu.submit(self._load_whisper)
+            return Heard("")
+        return await loop.run_in_executor(self.gpu, self._transcribe, audio, hint)
 
     async def speak(self, text: str, voice: str, style: str):
         """Yield 16-bit audio while it is being made. Stops early if the caller stops listening."""

@@ -1830,6 +1830,12 @@ def whatsapp_send(core: str, original: str = ""):
         return {"do": "wa_send", "name": "", "text": ""} if on_wa or core else None
     name_ = r"((?!to\b|that\b|saying\b)[a-z][\w'.-]*(?: (?!to\b|that\b|saying\b|and\b)[a-z][\w'.-]*){0,2}?" \
             r"(?:(?: (?!to\b|that\b|saying\b|and\b)[a-z][\w'.-]*){0,2} (?:group|chat))?)"
+    if (m := re.fullmatch(  # "message Sam, will connect at 10": no "that" between the name and the message
+            r"(?:message|msg|text) (?:to )?((?!a\b|an\b|the\b|my\b|from\b|to\b|that\b|here\b)[a-z][\w'.-]*(?: (?!that\b|to\b|saying\b|like\b|and\b|the\b)[a-z][\w'.-]*)??) "
+            r"((?:will (?!you\b|he\b|she\b|they\b|it\b|be\b)|(?:i|we)(?:'m|'ll|'re|'ve| am| will| are| have| can)\b|(?:can|could|are|did) you\b|"
+            r"please\b|hi\b|hello\b|good (?:morning|night|evening)\b).*)", core)):
+        if not re.search(NOT_A_CHAT, m[1]):
+            return {"do": "wa_send", "name": m[1], "text": say_time(_we_will(_as_said(m[2], original).rstrip(".")))}
     m = re.fullmatch(r"(?:message|msg|text|ping|whatsapp) (?:to )?" + name_ + r"(?:" + SAYING + r"| to (.+))?", core)
     if not m and on_wa:
         m = re.fullmatch(r"(?:tell|ask) " + name_ + r"(?:" + SAYING + r"| (?=to |if |whether )(.+))", core)
@@ -1854,6 +1860,39 @@ def whatsapp_send(core: str, original: str = ""):
     else:
         text = ""
     return {"do": "wa_send", "name": name, "text": say_time(text)}
+
+
+_PIC = r"(?:photo|picture|image|pic)s?"
+_THE = r"(?:(?:the|that|this|his|her|their|a) )?(?:(second last|second latest|third last|last|latest|newest|recent) )?" + _PIC
+_FROM = r"(?: (?:(he|she|they)|(\w[\w' .-]*?)) (?:has |have )?(?:just )?(?:sent|shared|posted)(?: (?:me|us|here|today|now|just now))*)?" \
+        r"(?:,? (?:from|by|of|in|on) (?:the |my |our )?((?!whatsapp\b|this\b|here\b)\w[\w' .-]*?)(?:'s)?(?: (?:group|chat))?)?" \
+        r"(?: (?:in|on) (?:this|the) chat)?( (?:on|in|from) whatsapp)?"
+_SEE = r"(?:open|show(?: me)?|see|view|look at|check)"
+PHOTO = re.compile(rf"{_SEE} {_THE}{_FROM}")
+CHAT_THEN_PHOTO = re.compile(rf"(?:open|go to|check) (?:the |my |our )?(.+?)(?:'s)?(?: (?:group|chat))?( (?:on|in) whatsapp)?"
+                             rf" (?:and |then )+{_SEE} {_THE}")
+PHOTO_MOVE = re.compile(rf"(?:(?:show(?: me)?|go to|open|see) )?(?:the )?(next|previous|close|exit)(?: (?:the|this|that))? {_PIC}")
+
+
+def photo_request(t: str):
+    """"open the photo", "show me the last picture from Sam", "open the design group and see the photo". Whether that's a
+    WhatsApp photo or a file is up to the chats and what's in front: {"name", "back" (1 is the newest), "theirs", "sure"}."""
+    core = re.sub(CORE_LEAD, "", re.sub(r"\s*,\s*|\.\s+", " ", t)).strip(" .!?")
+    while m := re.match(r"(?:open|go (?:on|to)) (?:the |my )?whatsapp (?:and |then )+", core):
+        core = core[m.end():]
+    if m := PHOTO_MOVE.fullmatch(core):
+        return {"move": "close" if m[1] == "exit" else m[1]}
+    far = {"second last": 2, "second latest": 2, "third last": 3}
+    if m := PHOTO.fullmatch(core):
+        if re.fullmatch(rf"{_SEE} {_PIC}", core) and core.endswith("s"):
+            return None  # "open Photos": the app
+        name = (m[4] or m[3] or "").strip()
+        if name in ("him", "her", "them", "you", "i"):
+            name = ""
+        return {"name": name, "back": far.get(m[1], 1), "theirs": bool(m[2] or m[3] or (m[4] and " from " in core)), "sure": bool(m[5])}
+    if (m := CHAT_THEN_PHOTO.fullmatch(core)) and not re.search(r"\b(?:and|then)\b", m[1]):
+        return {"name": m[1].strip(), "back": far.get(m[3], 1), "theirs": False, "sure": bool(m[2])}
+    return None
 
 
 def spoken_name(said: str) -> str:

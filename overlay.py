@@ -313,6 +313,7 @@ class Brain:
         self.agent_hold = None
         self.last_reminder = None
         self.yt_last = None  # (when, query): "play the second video"
+        self.photo_at = 0.0  # when a WhatsApp photo was last on show, for "next photo"
         self.played = 0.0  # when you last used the media keys: "stop it" is about the music
         self.wa_ask = None  # (when, {"name", "text"}): a WhatsApp message waiting for who or what
         self.wa_draft = None  # (when, chat name, text): written in WhatsApp, waiting for your OK to send  # (made at, due): "and also at 2 I have another one" uses the same day  # agent mode waiting for your OK: (when, goal, history, step, element name)
@@ -1036,10 +1037,8 @@ class Brain:
             there = await self.loop.run_in_executor(None, tasks.find_windows, app, self.apps)
             return await self.run_steps([f"{'switch to' if there[0] else 'open'} {app}",
                                          f"type {words}" if words else "start typing"])
-        if not busy and (m := re.fullmatch(r"(?:(?:okay|ok|so|and|now|then|please) )*open (.+ and (?:then )?(?:see|show|check|look at|open)"
-                                           r" (?:me )?(?:the|that|this|his|her|their)?\b.*\b(?:photos?|pictures?|images?|pics?))", t)) and \
-                (chat := await self.chat_called(m[1])):
-            return await self.open_chat(*chat)
+        if not busy and (photo := tasks.photo_request(t)) and await self.wa_photo(photo):
+            return
         if not busy and tasks.understand(text)["do"] not in self.WHOLE and (parts := tasks.steps(text)):
             return await self.run_steps(parts)
         return await self.handle_one(text)
@@ -3224,8 +3223,66 @@ class Brain:
         await self.loop.run_in_executor(None, self.computer.bring, self.whatsapp.window())
         print("Opened a WhatsApp chat", flush=True)
         if re.search(r"\b(?:photos?|pictures?|images?|pics?|videos?)\b", rest):
-            return await self.speak(f"Here's {name} on WhatsApp. I can't open photos in it yet, so click the one you want.")
+            how, _ = await self.on_ui(self.whatsapp.open_photo)
+            if not how:
+                self.photo_at = time.time()
+                return await self.done("Opened the photo")
+            return await self.speak(f"Here's {name} on WhatsApp, but I don't see a photo in the latest messages.")
         return await self.done(f"Opened {name}")
+
+    async def wa_photo(self, plan: dict) -> bool:
+        """Open a photo in a WhatsApp chat, or move between photos. False if this isn't about WhatsApp: then it's a file."""
+        wa, run = self.whatsapp, self.loop.run_in_executor
+        hwnd = wa.window()
+        here = bool(hwnd) and (wa.in_front() or (self.target == hwnd and self.computer.foreground() in (None, 0, hwnd)))
+        if plan.get("move"):
+            if not hwnd or not (here or time.time() - self.photo_at < 600):
+                return False
+            how = await self.on_ui(wa.move_photo, plan["move"])
+            if how == "none":
+                return False
+            self.photo_at = time.time()
+            await (self.speak("That's the last one that way.") if how == "end" else
+                   self.speak("The photo didn't close.") if how == "stuck" else
+                   self.done({"close": "Closed the photo", "next": "Next photo"}.get(plan["move"], "Previous photo")))
+            return True
+        name = plan["name"]
+        if not hwnd:
+            if plan["sure"]:
+                await self.speak("WhatsApp isn't open. Open WhatsApp and ask me again.")
+            return plan["sure"]
+        if name:
+            chat = await self.chat_called(name)
+            if not chat:
+                if plan["sure"]:
+                    await self.speak(f"I couldn't find {name} in your recent WhatsApp chats.")
+                return plan["sure"]
+            name = chat[0]
+            self.post("reply", f"Opening {name} on WhatsApp\u2026", True)
+            try:
+                got = await asyncio.wait_for(self.on_ui(wa.open_named, name), 25)
+            except Exception as exc:
+                print(f"WhatsApp photo: {exc!r}", flush=True)
+                got = None
+            if not got or not got[0]:
+                self.outcome = "failed"
+                await self.speak(f"I couldn't open {name} on WhatsApp just now.")
+                return True
+            self.wa_about = (time.time(), name)
+        elif not (here or plan["sure"] or (self.wa_about and time.time() - self.wa_about[0] < 180)):
+            return False
+        await run(None, self.computer.bring, hwnd)
+        how, there = await self.on_ui(wa.open_photo, plan["back"], plan["theirs"])
+        print(f"WhatsApp photo: {how or 'open'}, {there} in the chat", flush=True)
+        if how:
+            self.outcome = "failed"
+            await self.speak("The photo didn't open. Try clicking it." if how == "stuck" else
+                             "I don't see a photo in the latest messages there. Scroll up to it and ask me again."
+                             if not there else f"I only see {num2words(there)} there.")
+            return True
+        self.photo_at = time.time()
+        await self.done("Opened the photo")
+        return True
 
     async def wa_who(self, word: str) -> str:
         """Who "him" or "here" is: the chat you're looking at, or the person you last talked about. "" if there's no telling."""

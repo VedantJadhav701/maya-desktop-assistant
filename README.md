@@ -50,6 +50,7 @@ It was built for, and runs on, a laptop with a 4 GB RTX 3050.
 - Opens a chat or group by name and answers about it: "check the project group, what's left to do?"
 - Writes messages: "message Sam that I'll be late", "reply to him that I'm on my way", "message here". "Him" is the
   chat you have open, or the person you last talked about.
+- Opens photos: "open the photo", "show me the last photo from Sam", then "previous photo", "next photo", "close the photo".
 - She reads every message she writes back to you, with the name of the chat, and sends it only after you say yes.
 - It reads through Windows accessibility, the way a screen reader does.
 

@@ -130,3 +130,7 @@
 {"said": "So, do you know, meaning of, word lumen?", "do": "web_answer", "query": "meaning of lumen"}
 {"said": "Tell me meaning of resilience.", "do": "web_answer", "query": "meaning of resilience"}
 {"said": "what's the meaning of this", "do": "screen"}
+{"said": "Open WhatsApp and message Rohan, will connect at 10.", "do": "wa_send", "name": "rohan", "text": "We'll connect at 10"}
+{"said": "message Rohan good morning", "do": "wa_send", "name": "rohan", "text": "good morning"}
+{"said": "message Rohan will you come tomorrow", "do": "model"}
+{"said": "message Rohan that I'm late", "do": "wa_send", "name": "rohan", "text": "i'm late"}

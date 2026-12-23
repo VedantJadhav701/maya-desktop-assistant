@@ -8,6 +8,7 @@ import io
 import sys
 import tempfile
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -29,6 +30,22 @@ class Phone:
 
     def __init__(self, opened, front, deaf=0):
         self.opened, self.box, self.sent, self.front, self.deaf = opened, "", [], front, deaf  # deaf: Enters it misses
+        self.photos, self.showing = {ROHAN: 2, "Sonam": 0}, 0  # photos in each chat; which one is open (1: the newest)
+
+    def open_photo(self, back=1, theirs=False):
+        there = self.photos.get(self.opened, 0)
+        if there < back:
+            return "none", there
+        self.showing = back
+        return "", there
+
+    def move_photo(self, how):
+        if not self.showing:
+            return "none"
+        if how == "next" and self.showing == 1:
+            return "end"
+        self.showing = 0 if how == "close" else self.showing + (1 if how == "previous" else -1)
+        return ""
 
     def keys_go_to(self):
         return "a test"
@@ -98,7 +115,7 @@ class NoApps:
     find = staticmethod(lambda name: None)
 
 
-def talk(name, lines, sent=(), box="", spoke="", opened="Myself", front=WA, about=None, deaf=0):
+def talk(name, lines, sent=(), box="", spoke="", opened="Myself", front=WA, about=None, deaf=0, photo=None):
     """Say lines one after the other; check what was sent, what's left in the box and Maya's last words."""
     global bad
     phone, said, log = Phone(opened, front, deaf), [], io.StringIO()
@@ -126,7 +143,7 @@ def talk(name, lines, sent=(), box="", spoke="", opened="Myself", front=WA, abou
             await m.handle_turn(line)
     with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         asyncio.run(go(folder))
-    if phone.sent != list(sent) or phone.box != box or spoke not in (said or [""])[-1]:
+    if (photo is not None and phone.showing != photo) or phone.sent != list(sent) or phone.box != box or spoke not in (said or [""])[-1]:
         bad += 1
         print(f"FAIL {name}\n  sent {phone.sent}, box {phone.box!r}\n  said {said}\n{log.getvalue()[-1500:]}")
 
@@ -161,6 +178,17 @@ talk("noise isn't typed", ["start typing", "I'm late", "and", "Stop typing."], b
 talk("taking a word back", ["start typing", "I'm late", "hello there", "remove hello there"], box="I'm late", opened=ROHAN)
 talk("send is a word in other apps", ["start typing", "Send."], box="Send.", front=EDITOR)
 
+for text, want in (("+91 90000 00000 joined via an invite link.", True), ("Asha joined using this group's invite link", True),
+                   ("You were added", True), ("Sam changed the group description", True), ("+91 90000 00000 left", True),
+                   ("5 minutes left", False), ("I joined the company", False), ("I changed the settings, please check", False),
+                   ("Can you send it?", False), ("he joined using my link, did you see", False)):
+    chat = {"name": "Shop", "mine": False, "self": False, "when": datetime.now() - timedelta(hours=3), "group": False,
+            "sender": "", "preview": text}
+    with tempfile.TemporaryDirectory() as folder:
+        if (not whatsapp.Replies(Path(folder) / "w.json").waiting([chat], datetime.now())) != want:
+            bad += 1
+            print(f"FAIL reminder about {text!r}")
+
 HOLD = "we'll connect at 10:30 pm"
 talk("open a chat and tell them", ["Okay, now open Rohan Acme intern and message him like we'll connect at 10:30 p.m.", "Yes, message him and send."],
      [(ROHAN, HOLD)])
@@ -174,7 +202,15 @@ talk("and send, misheard, still asks", ["message Rohan that I'm late", "And same
 talk("Enter gets lost once", ["message Rohan that I'm late", "yes"], [(ROHAN, "I'm late")], deaf=1)
 talk("Enter never arrives", ["message Rohan that I'm late", "yes"], box="I'm late", spoke="not sent", deaf=9)
 talk("open a person", ["Open Rohan Mehta"], spoke="Opened Rohan Mehta", front=EDITOR)
-talk("open a person and see the photo", ["Open Rohan Mehta and see the photo."], spoke="can't open photos", front=EDITOR)
+talk("open a person and see the photo", ["Open Rohan Mehta and see the photo."], spoke="Opened the photo", front=EDITOR, photo=1)
+talk("the last photo from someone", ["Show me the last photo from Rohan."], spoke="Opened the photo", front=EDITOR, photo=1)
+talk("the photo here", ["Open the photo."], spoke="Opened the photo", opened=ROHAN, photo=1)
+talk("previous, next, and no more", ["Open the photo.", "previous photo", "next photo", "next photo"], spoke="last one", opened=ROHAN, photo=1)
+talk("the second last photo", ["open the second last photo", "close the photo"], spoke="Closed the photo", opened=ROHAN, photo=0)
+talk("a chat without photos", ["open the photo from Sonam"], spoke="don't see a photo", front=EDITOR, photo=0)
+talk("too far back", ["open the third last photo"], spoke="only see two", opened=ROHAN, photo=0)
+talk("nobody by that name", ["open the photo from Zubin on WhatsApp"], spoke="couldn't find zubin", front=EDITOR, photo=0)
+talk("a name, a comma, a message", ["Open WhatsApp and message Rohan, will connect at 10.", "yes"], [(ROHAN, "We'll connect at 10")])
 talk("stop it, with nothing playing", ["Stop it."], spoke="Okay.", front=EDITOR)
 
 for name, state, text, want in (("okay to nothing", {}, "Okay.", False),

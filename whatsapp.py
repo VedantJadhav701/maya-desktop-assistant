@@ -22,6 +22,15 @@ WHEN_WORD = re.compile(r"\b(?:yesterday|today|" + "|".join(DAYS) + r")\b", re.I)
 CLOSER = re.compile(r"^(?:ok(?:ay)?|k+|kk|thanks?|thank you|thx|ty|cool|nice|great|done|sure|yes|ya+|yeah|haha+|lol|"
                     r"good ?night|gn|good morning|gm|bye|see you|welcome|np|no problem|alright|fine|hmm+|"
                     r"reacted .*|this message was deleted|you deleted this message|waiting for this message.*)\W*$", re.I)
+# What WhatsApp itself writes in a chat: nobody is waiting for an answer to "Sam joined via an invite link"
+_WHO = r"(?:you|(?!(?:i|we|he|she|they)\b)~?\s?[^\s.,!?][^.,!?]{0,40}?)"
+NOTICE = re.compile(rf"(?:{_WHO} )?joined (?:via|using|from|with) .*(?:link|community|group)\W*$|"
+                    rf"{_WHO} (?:requested|asked) to join\b|{_WHO} (?:created|changed|updated|deleted) (?:the |this )?(?:group|community|"
+                    rf"subject|channel)\b|{_WHO} changed (?:the |this group's |their |to )(?:group |phone |a new |settings|icon|description|number)|"
+                    rf"{_WHO} (?:turned (?:on|off) (?:disappearing|admin)|pinned a message|set messages to disappear)|"
+                    rf"(?:\+\d[\d ()-]{{6,}}|you|~\s?\S.{{0,40}}?) (?:left|was added|were added|was removed|were removed|added .{{1,60}}|removed .{{1,60}})\W*$|"
+                    r"your security code with |messages and calls are end-to-end encrypted|you're now an? (?:community )?admin|"
+                    r"this (?:chat|business) (?:is|uses|works) ", re.I)
 MEET = re.compile(r"\b(?:meet|meeting|call|calls|zoom|google meet|gmeet|teams|standup|stand-up|interview|catch ?up|sync|"
                   r"demo|appointment|session|class|lecture|webinar)\b", re.I)
 
@@ -245,6 +254,8 @@ def open_named(said: str, now: datetime = None):
         return None
     now = now or datetime.now()
     root = auto.ControlFromHandle(h)
+    if _viewer(root):  # an open photo covers the chat list
+        move_photo("close")
     chats = _chat_list(root, now)
     chat = best_chat(chats, said)
     if chat is None:
@@ -297,6 +308,79 @@ def open_named(said: str, now: datetime = None):
             win32gui.ShowWindow(h, win32con.SW_SHOWMINNOACTIVE)
 
 
+def _viewer(root) -> dict:
+    """The buttons of the photo viewer that move around in it, or {} when no photo is open. Its other buttons (Forward,
+    Pin, React) are never returned, and nor is the window's own Close: that one isn't an "html-button"."""
+    out, todo = {}, [(root, 0)]
+    while todo:
+        c, depth = todo.pop()
+        if depth and c.AutomationId in ("main", "pane-side"):
+            continue  # the messages and the chat list: most of the tree, and the viewer isn't in them
+        if c.ControlTypeName == "ButtonControl":
+            if c.Name in ("Zoom in", "Close", "Previous", "Next") and c.ClassName.startswith("html-button"):
+                out.setdefault(c.Name, c)
+        elif depth < 40:
+            todo += [(k, depth + 1) for k in c.GetChildren()]
+    return out if "Zoom in" in out and "Close" in out else {}
+
+
+def move_photo(how: str) -> str:
+    """"next", "previous" or "close" in the photo viewer. "" if it worked, "none" if no photo is open, "end" if there
+    are no more photos that way."""
+    import time
+    import uiautomation as auto
+    h = window()
+    root = auto.ControlFromHandle(h) if h else None
+    keys = _viewer(root) if root else {}
+    if not keys:
+        return "none"
+    key = keys.get({"next": "Next", "previous": "Previous"}.get(how, "Close"))
+    if key is None or not key.IsEnabled:
+        return "end"
+    key.GetInvokePattern().Invoke()
+    if how == "close":
+        for _ in range(8):
+            time.sleep(0.2)
+            if not _viewer(root):
+                return ""
+        return "stuck"
+    return ""
+
+
+def open_photo(back: int = 1, theirs: bool = False) -> tuple:
+    """Open a photo in the open chat, the newest one with back=1: ("", photos there), ("none", photos there) if there
+    aren't that many, or ("stuck", photos there). It's pressed the way a screen reader does, so the mouse stays put."""
+    import time
+    import uiautomation as auto
+    h = window()
+    root = auto.ControlFromHandle(h) if h else None
+    if root is None:
+        return "none", 0
+    if _viewer(root):
+        move_photo("close")
+    main = _find(root, "main")
+    photos = []
+    for row, d in auto.WalkControl(main, maxDepth=10) if main else []:
+        if row.ControlTypeName != "DataItemControl":
+            continue
+        mine, found = False, []
+        for c, d in auto.WalkControl(row, maxDepth=16):
+            name = (c.Name or "").strip()
+            if c.ControlTypeName == "ButtonControl" and name == "Open picture":
+                found.append(c)
+            elif name == "You:" or (c.ControlTypeName == "ButtonControl" and STATUS.match(name)):
+                mine = True
+        photos += [] if theirs and mine else found
+    if len(photos) < back:
+        return "none", len(photos)
+    photos[-back].GetInvokePattern().Invoke()
+    for _ in range(10):
+        time.sleep(0.25)
+        if _viewer(root):
+            return "", len(photos)
+    return "stuck", len(photos)
+
+
 def focus_box() -> bool:
     """Put the cursor in the open chat's message box. WhatsApp must be in front to type into it.
 
@@ -309,7 +393,10 @@ def focus_box() -> bool:
     h = window()
     if not h:
         return False
-    main = _find(auto.ControlFromHandle(h), "main")
+    root = auto.ControlFromHandle(h)
+    if _viewer(root):  # an open photo covers the message box
+        move_photo("close")
+    main = _find(root, "main")
     if main is None:
         return False
     for c, d in auto.WalkControl(main, maxDepth=25):
@@ -437,7 +524,8 @@ class Replies:
         mine = [n.lower() for n in names if n]
         out = []
         for c in chats:
-            if c["mine"] or c["self"] or not c["when"] or CLOSER.match(c["preview"] or "ok"):
+            if c["mine"] or c["self"] or not c["when"] or CLOSER.match(c["preview"] or "ok") or \
+                    (not c.get("sender") and NOTICE.match(c["preview"])):
                 continue
             age = now - c["when"]
             if not (self.WAIT <= age <= self.OLD):

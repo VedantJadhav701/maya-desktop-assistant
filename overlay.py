@@ -44,6 +44,13 @@ HISTORY_IDLE = 600  # after 10 quiet minutes, small talk starts fresh
 SLEPT = timedelta(minutes=3)  # a longer gap in the clock means the laptop slept; shorter naps get no hello
 UNSURE, UNSURE_SECONDS = -0.8, 4  # Whisper guessing at several seconds of sound: people talking nearby, a film.
 # Real requests scored -0.28 to -0.65, a conversation across the room -0.85 and lower.
+# Acting while you're still talking: "open notepad and..." opens Notepad at the "and". The idea is from OpenDive
+# (github.com/sahilmahendrakar/opendive). Only opening an app is done early: anything else waits for the whole sentence.
+HEAD_FIRST, HEAD_EVERY, HEAD_TRIES = 34, 14, 4  # first look after 1.1 s, then every 0.45 s while it may still come
+HEAD_START = re.compile(r"^(?:(?:okay|ok|so|hey|maya|now|please|just|can you|could you|will you|go ahead and|i want you to)[, ]+)*"
+                        r"(?:open|launch)(?: up)? (?:the |my )?([\w .+-]{2,30}?),? (?:and|then)\b")
+HEAD_MAYBE = re.compile(r"^(?:(?:okay|ok|so|hey|maya|now|please|just|can|could|will|you|go|ahead|and|i|want|to)\b[, ]*)*"
+                        r"(?:(?:open|launch)\b(?!.*\b(?:and|then)\b).*)?$")
 VOICED_FRAMES = 8  # at least a quarter second of voice, so a click or a cough isn't a request
 from tasks import PHANTOMS  # what Whisper writes when it hears only noise
 import commands as maya_commands  # what the trained model may ask for
@@ -270,6 +277,7 @@ class Brain:
         self.turns, self.turned_at, self.replies = [], 0.0, []  # the last few (what you said, what Maya said)
         self.last = None  # how the last request went, for "no, I meant..."
         self.outcome, self.guessed, self.lesson = "", "", None  # this request: "failed", what a model took it as
+        self.head, self.heading = None, None  # the app opened while you were still talking, and the task doing it
         self.wa_about = None  # (when, chat name): who "him" is
         self.wa_yours = False  # the message waiting for your OK was typed by you
         self.maybe, self.meant = "", None  # a guess to ask about; (when, command, what you said) while she waits for yes
@@ -570,6 +578,8 @@ class Brain:
         recent, turn, loud, quiet, voiced = deque(maxlen=PRE_ROLL), None, 0, 0, 0
         early, tries = None, 0  # the task writing down what you said so far, and how often it started
         checked = None  # the early answer already asked whether it's a quick command
+        self.head, self.heading = None, None
+        looks, look_at = (HEAD_TRIES if self.waiting() else 0), HEAD_FIRST
         quick_ok = not (self.dictating or self.typing or self.pending or self.wa_draft or self.wa_ask)
         give_up = time.monotonic() + timeout
 
@@ -600,6 +610,13 @@ class Brain:
             quiet = quiet + 1 if p < 0.35 else 0
             if early and p > 0.5:  # you went on talking: the early words were only half of it
                 early = None
+            if looks < HEAD_TRIES and p > 0.5 and voiced >= HEAD_FIRST // 2 and len(turn) >= look_at + PRE_ROLL and \
+                    (self.heading is None or self.heading.done()):
+                if self.heading and not self.heading.result():
+                    looks = HEAD_TRIES  # it isn't about opening an app, or that's done
+                else:
+                    looks, look_at = looks + 1, len(turn) - PRE_ROLL + HEAD_EVERY
+                    self.heading = asyncio.ensure_future(self.head_start(np.concatenate(turn)))
             if quiet == EARLY_FRAMES and not early and tries < 2 and len(turn) <= EARLY_MAX \
                     and voiced >= VOICED_FRAMES:
                 tries += 1
@@ -623,6 +640,30 @@ class Brain:
                 turn, loud, early, tries = None, 0, None, 0  # just a noise: keep listening
                 recent.clear()
                 self.set("listening")
+
+    async def head_start(self, audio) -> bool:
+        """You're still talking. If it starts with "open <app> and", open it now. True: worth looking again."""
+        try:
+            t = self.tasks.clean(self.words.fix(await self.models.transcribe(audio))[0])
+            if not (m := HEAD_START.match(t)):
+                return bool(HEAD_MAYBE.match(t))
+            said = m[1].strip()
+            if any(i["heard"].startswith(("open", "launch")) for i in self.lessons.items):
+                return False  # you taught her something about opening: the whole sentence decides
+            found = await self.loop.run_in_executor(None, self.apps.find, said)
+            if not found or found[0] not in ("app", "command") or not self.tasks.sure_app(said, found):
+                return False
+            kind, name, target = found
+            before = self.computer.foreground() or self.target
+            head = {"at": time.time(), "name": name, "target": target, "before": before,
+                    "was": self.computer.title(before) if before else ""}
+            await self.loop.run_in_executor(None, self.tasks.Apps.launch, kind, target)
+            self.head = head
+            print(f"Head start: opened {name} while you were talking ({t!r})", flush=True)
+            self.post("note", f"Opening {name}\u2026")
+        except Exception as exc:
+            print(f"Head start: {exc!r}", flush=True)
+        return False
 
     def quick(self, text: str) -> bool:
         """Is this a whole command Maya can do at once, without a model? Then there's no point waiting."""
@@ -674,6 +715,8 @@ class Brain:
         """Handle what you said, and keep it with Maya's reply: follow-ups like "add it to my tasks" need them."""
         self.replies, self.outcome, self.guessed, self.lesson, self.maybe = [], "", "", None, ""
         said, before, fixed = text, self.last, None
+        if self.heading and not self.heading.done():  # don't open the same app twice
+            await asyncio.wait([self.heading], timeout=3)
         try:
             if not self.waiting():
                 fixed = await self.correction(text)
@@ -690,6 +733,9 @@ class Brain:
                     self.post("heard", text)
             await self.handle(text)
         finally:
+            if self.head:
+                print(f"Head start: {self.head['name']} wasn't in the whole sentence", flush=True)
+            self.head = None
             if fixed != "":
                 do = lessons.do_of(text)
                 self.last = {"at": time.time(), "said": said, "do": do, "guessed": self.guessed, "lesson": self.lesson,
@@ -951,6 +997,13 @@ class Brain:
             found = await self.loop.run_in_executor(None, self.apps.find, intent["name"])
             if found:
                 kind, name, target = found
+                head, self.head = self.head, None
+                if head and head["target"] == target:  # it's opening already
+                    there = await self.opened(kind, name, head["before"], head["was"], 10 if self.in_steps else 4)
+                    print(f"Check: {name} {'is open' if there else 'has not shown up yet'} "
+                          f"({time.time() - head['at']:.1f}s after the head start)", flush=True)
+                    if there:
+                        return await self.done(f"Opened {name}")
                 before = self.computer.foreground() or self.target
                 was = self.computer.title(before) if before else ""
                 await self.loop.run_in_executor(None, tasks.Apps.launch, kind, target)

@@ -135,6 +135,14 @@ Where an app doesn't let its text be read, she can't tell, and stays quiet.
 `python tests/test_lessons.py` and `python tests/test_corrections.py` check the learning, and
 `python tests/test_messages.py` plays whole conversations about sending a message, against a pretend WhatsApp.
 
+## Acting while you're still talking
+
+Say "open notepad and type we'll meet at ten" and Notepad opens at the "and", while you finish the sentence. After
+about a second of speech Whisper takes a first look at the words so far. Only opening an app you clearly named is done
+early, because it's harmless; typing, sending and closing always wait for the whole sentence. The idea comes from
+[OpenDive](https://github.com/sahilmahendrakar/opendive), a voice assistant for the Mac.
+`python tests/test_headstart.py` checks it.
+
 ## Fitting on a 4 GB graphics card
 
 Her voice and Whisper have to fit in graphics memory together. When they don't, Windows moves part of them to

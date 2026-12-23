@@ -219,6 +219,12 @@ class Apps:
             computer.open_url(target)
 
 
+def sure_app(said: str, found: tuple) -> bool:
+    """Is what Apps.find found really what was said, not a sound-alike? For opening it before the sentence is over."""
+    q = norm(said)
+    return q in ALIASES or q in COMMANDS or set(q.split()) <= set(norm(found[1]).split())
+
+
 # ---- Time ---------------------------------------------------------------------
 
 NUMBERS = {w: i for i, w in enumerate(

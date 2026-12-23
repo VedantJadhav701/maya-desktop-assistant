@@ -47,6 +47,17 @@ def _minute(words: str) -> int:
     return TENS.get(first, 0) + (HOURS[rest[0]] if rest else 0)
 
 
+FILLER = re.compile(r",?\s*\b(?:mm+[ -]?hmm*|mhm+|uh[ -]?huh|hmm+|mm+)\b[,.]?", re.I)
+
+
+def no_fillers(text: str) -> str:
+    """Without "mm-hmm", which even the clean transcript keeps, unless that's all you said."""
+    if not FILLER.search(text):
+        return text
+    left = re.sub(r"\s+", " ", FILLER.sub(" ", text)).strip(" ,")
+    return left[:1].upper() + left[1:] if re.search(r"\w", left) else text
+
+
 def clock_times(text: str) -> str:
     """"at ten thirty" -> "at 10:30", "half past four" -> "4:30". Other numbers stay as they are."""
     def time(m):
@@ -104,4 +115,4 @@ class Nano:
             from scipy.signal import resample_poly
             again = self._hear(resample_poly(audio, 15, 16))
             sure = 0.0 - 0.8 * (1 - alike(text, again or "")) / (1 - AGREE)
-        return clock_times(text), sure
+        return clock_times(no_fillers(text)), sure

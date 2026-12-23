@@ -30,6 +30,7 @@ OPEN = re.compile(WAKE_WORDS + POLITE + r"(open|launch|start|run|bring up|fire u
 OPEN_ANYWHERE = re.compile(r"\b(open|launch)\s+(?:up\s+)?(.+)$")
 CLOSE = re.compile(WAKE_WORDS + POLITE + r"(close|quit|exit|shut down|kill)\s*(.*)$")
 BYE = re.compile(r"^(?:no,? )?(?:that's all|that is all|that's it|nothing|never ?mind|no thanks?|nope|(?:ok(?:ay)? )?bye(?:[ -]?bye)?|goodbye|good ?night|"
+                 r"(?:(?:get lost|go away|leave me alone|shut up)(?: (?:from here|now|please|maya))?[\s,.!]*)+|"
                  r"go to sleep|stop|thanks?,? that's all|thank you,? that's all|i'm good|all good|cancel)\W*$")
 SNOOZE = re.compile(r"\b(snooze|later|remind me again|again in)\b")
 DONE = re.compile(r"^(?:ok(?:ay)?|got it|done|thanks?|thank you|cool|alright|all right|i did|i'm on it)\b")
@@ -802,6 +803,19 @@ def find_windows(said: str, apps: "Apps" = None) -> tuple:
     return hits, nice or said.strip().title()
 
 
+def near_window(said: str) -> str:
+    """The open app whose name is closest to a misheard one: "Braille" is Brave. "" if none is close."""
+    q, best = norm(said), (0.6, "")
+    for h, title, exe, desc, cls in open_windows():
+        if exe.lower() == "explorer.exe" and cls != "CabinetWClass":
+            continue
+        for name in {norm(exe.rsplit(".", 1)[0]), norm(desc)} - {""}:
+            near = difflib.SequenceMatcher(None, q, name).ratio()
+            if q[:1] == name[:1] and near > best[0]:
+                best = (near, name.title())
+    return best[1]
+
+
 def close_windows(hwnds: list):
     import win32con
     import win32gui
@@ -1023,7 +1037,7 @@ KEY_NAMES = {"enter": "enter", "return": "enter", "tab": "tab", "escape": "escap
              "left arrow": "left", "right arrow": "right"}
 KEY_NAMES.update({f"f{i}": f"f{i}" for i in range(1, 13)})
 MEDIA = [(r"(?:play|resume|pause|unpause)(?: the| my)?(?: music| song| video| track| playback| it| this| that)?|"
-          r"(?:play|start) (?:some |my )?music|stop the (?:music|song|video)|"
+          r"(?:play|start) (?:some |my )?music|(?:stop|pause|unpause|resume) (?:(?:the|this|that|my) )?(?:music|song|video|youtube)(?: (?:on|in) (?:youtube|spotify|chrome|brave))?|"
           r"(?:let's |i'm going to |now )?(?:start|restart|continue) (?:the |my |this )?(?:video|song|music)",
           "play_pause", "Play / pause"),
          (r"(?:next|skip)(?: this| the)?(?: song| track| video)?|skip it|play the next (?:song|track|video)",
@@ -1122,6 +1136,9 @@ def computer_request(t: str, original: str = ""):
     if CLIP.search(core) and re.search(r"^(?:read|what(?:'s| is) (?:on|in)|what did i copy|tell me)", core) \
             and not ASK.match(core.replace("what is on", "").replace("what's on", "")):
         return {"do": "screen", "how": "read", "source": "clipboard", "request": original}
+    if re.search(r"\bwhat (?:am i|i am|i'm) (?:doing|looking at|working on)(?: (?:right )?now)?\b", core) and \
+            re.search(r"\b(?:can you see|do you see|see and tell|look and tell|look at|on (?:my|the) screen)\b", core):
+        return {"do": "look", "request": original}
     if LOOK.match(core) or (VISUAL.search(core) and SCREEN_REF.search(core) and (
             ASK.match(core) or re.match(r"(?:is there|are there|how many|which|where|does|do you|can you|tell me|"
                                         r"what colou?r|what kind)\b", core))):
@@ -1165,9 +1182,11 @@ NO_SPLIT = {"remind", "list", "cancel", "todo_add", "todo_dictate", "todo_done",
 def steps(text: str):
     """The steps of a request that asks for several things, or None. Each step must be a request Maya
     knows on its own, so "search for salt and pepper" stays one search."""
-    if understand(text)["do"] in NO_SPLIT:
+    if understand(text)["do"] in NO_SPLIT or "mail" in understand(text):
         return None
     parts = [p.strip() for p in STEP_SPLIT.split(text.strip(" .!?")) if p and p.strip(" ,.")]
+    while parts and re.fullmatch(r"(?:okay|ok|so|yeah|yes|now|and|then|well|please|um+|uh+)(?: (?:okay|so|now|then))?", parts[0], re.I):
+        parts = parts[1:]  # "Okay, close Files and close Chrome"
     if len(parts) < 2 or len(parts) > 6:
         return None
     if any(understand(p)["do"] == "chat" for p in parts):
@@ -1430,8 +1449,20 @@ MINE = re.compile(r"\b(?:time is it|what time|the time|the date|what day|date to
                   r"screen|this|that|clipboard|you|your)\b")
 
 
+MAIL = re.compile(r"(?:(?:so|now|okay|ok|and|please|can you|could you|just) )*(?:(?:go on|go to|open) (?:google )?(?:chrome|brave|edge)"
+                  r" (?:and |then )+)?(?:open|check|read|show(?: me)?|see|go to) (?:my |the |all )*(?:(?:new|unread|pending) )?"
+                  r"(?:e?mails?|mail ?box|inbox)(?: e?mails?| ?mail ?box| inbox)?(?: (?:and|then|to) .+)?")
+MEANING = re.compile(r"(?:(?:so|now|okay|ok|and|please|hey|can you|do you know|tell me|what(?:'s| is)|i want to know) )*(?:the )?"
+                     r"(?:meaning|definition) of (?:(?:the|a|word|name) )*([a-z][a-z'-]*(?: [a-z'-]+)?)")
+
+
 def web_request(t: str, original: str = ""):
-    """Questions only the web can answer: the weather, the news, prices, results."""
+    """Questions only the web can answer: the weather, the news, prices, results, what a word means."""
+    plain = re.sub(r"\s*,\s*", " ", t)
+    if MAIL.fullmatch(plain):
+        return {"do": "open", "name": "gmail", "sure": True, "mail": bool(re.search(r"\b(?:check|read|see|show|tell)\b", plain))}
+    if (m := MEANING.fullmatch(plain)) and not re.match(r"(?:this|that|it|these|those|life|my|your|his|her)\b", m[1]):
+        return {"do": "web_answer", "query": f"meaning of {m[1]}", "request": f"What does {m[1]} mean?"}
     if WEATHER.search(t) and (ASKING.match(t) or re.match(r"(?:weather|forecast|temperature)\b", t)) and \
             not re.search(r"\b(?:what is weather|why|how does|how do|temperature of|weather on)\b", t):
         place = ""
@@ -1708,7 +1739,7 @@ WA_ASK = r"(?:,? (?:and |like |to see |to find out |for |tell me |then tell me )
 WA_NOT = r"(?:my|me|it|this|that|whatsapp|messages|chats|everything|all|them|the|a)"
 
 
-SAYING = r"(?:,? (?:saying|that says|to say|and say|and tell (?:him|her|them)(?: that)?|telling (?:him|her|them)(?: that)?|that|:)) (.+)"
+SAYING = r"(?:,? (?:like(?: that)?|saying|that says|to say|and say|and tell (?:him|her|them)(?: that)?|telling (?:him|her|them)(?: that)?|that|:)) (.+)"
 
 
 def _as_said(text: str, original: str) -> str:
@@ -1722,7 +1753,7 @@ def _as_said(text: str, original: str) -> str:
 # What people say on the way to the request: "you should message...", "go on WhatsApp and message...",
 # "say to him like, message...", "you can see this chat and you can message to him"
 SEND_LEAD = re.compile(
-    r"^(?:(?:yeah|yes|yep|sure|okay|ok|so|and|then|now|please|also|just)|you (?:can|should|could|must|have to|need to)"
+    r"^(?:(?:yeah|yes|yep|sure|okay|ok|so|and|then|now|please|also|just|like|um|uh|maya)|(?:it )*(?:it's|it is) (?:on|in) whatsapp|you (?:can|should|could|must|have to|need to)"
     r"(?= (?:just |also |please )?(?:message|msg|text|reply|respond|send|write|type|go|open|see))|"
     r"i (?:want|need|would like) (?:you )?to|say (?:to )?(?:him|her|them)(?: like)?(?= (?:message|msg|text|reply)\b)|"
     r"(?:go (?:on|to|in|into)|get on|open|use) (?:the |my )?whatsapp(?: app)?(?: and)?(?: then)?|"
@@ -1730,6 +1761,37 @@ SEND_LEAD = re.compile(
 THEM = ("him", "her", "them", "here")  # who that is, only the chat on screen or the conversation can say
 NOT_A_CHAT = r"\b(?:e?mails?|comments?|posts?|tweets?|reviews?|questions?|errors?|tickets?|threads?|issues?|page|document|" \
              r"pull request|messages|chats|whatsapp)\b"
+
+
+# A chat named first, then what to write in it: "open Sam Carter and message him like, we'll be late", "in the design
+# group, type okay". Without "him" or "group" it could be any app: "open Notepad and type hello"
+_WHOM = r"(?:him|her|them)"
+_TELL = rf"(?:(?:send|write|drop|type) (?:to )?{_WHOM}(?: a (?:message|msg|text))?|(?:send|write|drop|type) (?:a |the )?(?:message|msg|text)" \
+        rf" to {_WHOM}|(?:message|msg|text|tell|reply|ask) (?:to )?{_WHOM})"
+_WRITE = r"(?:(?:say|type|write|send|message|text|reply|post|put)(?: (?:to )?(?:him|her|them|there|here))?" \
+         r"(?: (?:a |the )?(?:message|msg|text))?)(?! (?:me|my|what|who|if|down)\b)"
+_LIKE = r"(?:(?: (?:like|that|saying|just))* (.+))?"
+CHAT_THEN_TELL = re.compile(rf"(?:open|go to|go in|find|search for|search|look for|check|see) (?:the |my |our )?(.+?)"
+                            rf"(?: (?:group|chat))?(?: (?:on|in) whatsapp)? (?:and |then )+(?:just |also )?{_TELL}{_LIKE}")
+GROUP_THEN_WRITE = re.compile(rf"(?:open|go to|go in|find|search for|search|look for) (?:the |my |our )?(.+?) (?:group|chat)"
+                              rf"(?: (?:on|in) whatsapp)? (?:and |then )+(?:just )?{_WRITE}{_LIKE}")
+IN_GROUP_WRITE = re.compile(rf"(?:in|on|to) (?:the |my |our )?(.+?) (?:group|chat)(?: (?:on|in) whatsapp)? (?:just )?{_WRITE}{_LIKE}")
+OTHER_APPS = re.compile(r"\b(?:gmail|outlook|instagram|insta|telegram|slack|discord|teams|facebook|messenger|linkedin|twitter|"
+                        r"notepad|word|chatgpt|gemini|claude)\b")
+
+
+def chat_then_tell(core: str, original: str):
+    """A message for a chat you name first, or None."""
+    m = CHAT_THEN_TELL.fullmatch(core) or GROUP_THEN_WRITE.fullmatch(core) or IN_GROUP_WRITE.fullmatch(core)
+    if not m or OTHER_APPS.search(m[1]) or re.search(NOT_A_CHAT, m[1]) or len(m[1].split()) > 6 or \
+            re.search(r"\b(?:and|then)\b", m[1]):
+        return None
+    text = re.sub(r"(?:^| )and send(?: it)?$", "", m[2] or "").strip()
+    return {"do": "wa_send", "name": m[1].strip(" ,."), "text": say_time(_we_will(_as_said(text, original).rstrip(".")))}
+
+
+def _we_will(text: str) -> str:
+    return "We'll" + text[4:] if re.match(r"will (?!you\b|he\b|she\b|they\b|it\b)", text, re.I) else text
 
 
 def say_time(text: str) -> str:
@@ -1742,11 +1804,14 @@ def say_time(text: str) -> str:
 def whatsapp_send(core: str, original: str = ""):
     """"message Sam on WhatsApp saying I'll be late", "send a WhatsApp message to Mom", "text Sam that I'm here",
     "message on WhatsApp to Sam to wake me up at 6:30" (a request: "Please wake me up at 6:30")."""
-    core = re.sub(r"\s*,\s*", " ", core)
+    core = re.sub(r"\s*,\s*|\.\s+", " ", core)
     lead = ""
     while m := SEND_LEAD.match(core):
         lead, core = lead + m[0], core[m.end():]
-    if re.fullmatch(r"(?:(?:press|hit) )?send(?: (?:it|this|that|(?:the |this |that |my )?(?:message|msg|text)))?(?: now)?", core):
+    if told := chat_then_tell(core, original):
+        return told
+    core = re.sub(r"^((?:message|msg|text) .+?) and send(?: it)?$", r"\1", core)  # "message him and send"
+    if re.fullmatch(r"(?:(?:press|hit|check(?: it)? and) )?send(?: (?:it|this|that|(?:the |this |that |my )?(?:message|msg|text)))?(?: now)?", core):
         return {"do": "wa_send", "name": "", "text": "", "typed": True}  # what's already in the message box
     # "type a message on the design group that...", "message on design team group that..."
     core = re.sub(r"^(?:(?:send|write|drop|type|put|post)(?: a| an| the)? )?(message|msg|text) (?:on|in|to|into)(?: the| my| our)? "
@@ -1938,6 +2003,11 @@ def companion_request(t: str, original: str = ""):
     if (m := re.fullmatch(r"(?:check|read|look (?:at|in|on)|see|open)(?: on| in| at)?(?: my| the)? whatsapp" + WA_ASK, core)) \
             and m[1] and len(m[1].split()) > 1:
         return {"do": "whatsapp", "ask": m[1].strip(" ,.?")}  # "check WhatsApp, what meetings do I have"
+    if re.fullmatch(r"(?:check|show(?: me)?|read)(?: me)? (?:all )?(?:my |the )?(?:(?:new|unread) )?(?:messages|msgs)", core):
+        return {"do": "whatsapp"}
+    if re.fullmatch(r"(?:(?:what|which|who)(?:'s| is| are| were)? |check |show(?: me)? |read(?: me)? )(?:my |the )?"
+                    r"(?:recent|latest|last|newest) (?:messages?|msgs?|chats?)(?: (?:i got|on whatsapp))?", core):
+        return {"do": "whatsapp", "ask": "Which are the three newest messages, who wrote them, and what do they say?"}
     if re.search(r"\b(?:who|whom|anyone|anybody) (?:haven't|have not|didn't|did not|do i (?:need|have) to|should i|i "
                  r"(?:need|have|forgot) to|am i yet to) (?:i )?(?:reply|replied|respond|responded|answer|answered|get "
                  r"back)\b|\b(?:check|read|summari[sz]e) (?:my )?whatsapp\b|\b(?:what did i miss|anything (?:new|important))"

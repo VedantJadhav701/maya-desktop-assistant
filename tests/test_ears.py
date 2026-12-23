@@ -54,6 +54,10 @@ for said, want in {
 }.items():
     check(said, ears.clock_times(said), want)
 
+for said, want in {"Yeah, mm-hmm, like open WhatsApp": "Yeah like open WhatsApp", "Mm-hmm.": "Mm-hmm.",
+                   "Hmm, open Notepad.": "Open Notepad.", "The hum of the fan": "The hum of the fan"}.items():
+    check(said, ears.no_fillers(said), want)
+
 now = datetime(2026, 12, 23, 9, 0)
 for said, day, hour, minute in (("remind me at ten thirty to call home", 23, 10, 30),
                                 ("remind me at half past four to leave", 23, 16, 30),

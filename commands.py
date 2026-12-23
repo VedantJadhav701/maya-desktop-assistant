@@ -250,6 +250,10 @@ def read_answer(out: str, text: str):
     name, args = calls[0]
     if name == "media" and args.get("action") not in ("play_pause", "next", "previous"):
         return None
+    if name == "media" and not re.search({"next": r"\b(?:next|skip|another|change|different)\b",
+                                          "previous": r"\b(?:previous|back|last|before|again)\b"}.get(
+            args["action"], r"\b(?:play\w*|paus\w*|stop|resume|continue|start|songs?|music|tracks?|videos?)\b"), text.lower()):
+        return None  # "stop the video" isn't the previous song
     if name in SIGNS and not re.search(rf"\b(?:{SIGNS[name]})\b", text.lower()):
         return None
     if name == "weather" and args.get("day") not in (None, "", "today", "tomorrow", "tonight"):

@@ -25,10 +25,13 @@ bad = 0
 
 class Phone:
     """A pretend WhatsApp: which chat is open, what its message box holds, and what was sent."""
-    best_chat = staticmethod(whatsapp.best_chat)
+    best_chat, clear_chat = staticmethod(whatsapp.best_chat), staticmethod(whatsapp.clear_chat)
 
-    def __init__(self, opened, front):
-        self.opened, self.box, self.sent, self.front = opened, "", [], front
+    def __init__(self, opened, front, deaf=0):
+        self.opened, self.box, self.sent, self.front, self.deaf = opened, "", [], front, deaf  # deaf: Enters it misses
+
+    def keys_go_to(self):
+        return "a test"
 
     def window(self):
         return WA
@@ -75,6 +78,8 @@ class Computer:
             self.picked = True
         elif keys == ["backspace"]:
             p.box, self.picked = "" if self.picked else p.box[:-1], False
+        elif keys == ["enter"] and p.deaf:
+            p.deaf -= 1
         elif keys == ["enter"] and p.box:
             p.sent.append((p.opened, p.box))
             p.box = ""
@@ -89,16 +94,20 @@ class Computer:
         return None if after is None else text.strip() in after
 
 
-def talk(name, lines, sent=(), box="", spoke="", opened="Myself", front=WA, about=None):
+class NoApps:
+    find = staticmethod(lambda name: None)
+
+
+def talk(name, lines, sent=(), box="", spoke="", opened="Myself", front=WA, about=None, deaf=0):
     """Say lines one after the other; check what was sent, what's left in the box and Maya's last words."""
     global bad
-    phone, said, log = Phone(opened, front), [], io.StringIO()
+    phone, said, log = Phone(opened, front, deaf), [], io.StringIO()
 
     async def go(folder):
         m = overlay.Brain(None, lambda *a, **k: None)
         m.tasks, m.lessons, m.whatsapp, m.computer = tasks, lessons.Lessons(Path(folder) / "l.json"), phone, Computer(phone)
         m.loop, m.by_hand, m.target = asyncio.get_running_loop(), False, front
-        m.aim, m.apps = lambda: phone.front, None
+        m.aim, m.apps = lambda: phone.front, NoApps
         m.wa_about = (time.time(), about) if about else None
 
         async def speak(text, **k):
@@ -151,6 +160,41 @@ talk("send, while typing, then no", ["start typing", "I'm late", "send", "no"], 
 talk("noise isn't typed", ["start typing", "I'm late", "and", "Stop typing."], box="I'm late", opened=ROHAN)
 talk("taking a word back", ["start typing", "I'm late", "hello there", "remove hello there"], box="I'm late", opened=ROHAN)
 talk("send is a word in other apps", ["start typing", "Send."], box="Send.", front=EDITOR)
+
+HOLD = "we'll connect at 10:30 pm"
+talk("open a chat and tell them", ["Okay, now open Rohan Acme intern and message him like we'll connect at 10:30 p.m.", "Yes, message him and send."],
+     [(ROHAN, HOLD)])
+talk("search for a chat and tell them", ["Okay, open WhatsApp and search for the Rohan Intern and message him like we'll connect at 10:30 p.m.",
+                                         "Yeah, it's on WhatsApp. Please check and send it."], [(ROHAN, HOLD)])
+talk("open a group and say", ["Open design team group and say okay."], box="okay", spoke="Should I send it?")
+talk("in a group, type", ["In Design Team Group, type OK.", "Okay."], [("Design Team 2026", "OK")])
+talk("message him, on its own, isn't a yes", ["message Rohan that I'm late", "message him"], box="I'm late", spoke="What should I say")
+talk("don't send", ["message Rohan that I'm late", "don't send it"])
+talk("and send, misheard, still asks", ["message Rohan that I'm late", "And same."], box="I'm late", spoke="Should I send it?")
+talk("Enter gets lost once", ["message Rohan that I'm late", "yes"], [(ROHAN, "I'm late")], deaf=1)
+talk("Enter never arrives", ["message Rohan that I'm late", "yes"], box="I'm late", spoke="not sent", deaf=9)
+talk("open a person", ["Open Rohan Mehta"], spoke="Opened Rohan Mehta", front=EDITOR)
+talk("open a person and see the photo", ["Open Rohan Mehta and see the photo."], spoke="can't open photos", front=EDITOR)
+talk("stop it, with nothing playing", ["Stop it."], spoke="Okay.", front=EDITOR)
+
+for name, state, text, want in (("okay to nothing", {}, "Okay.", False),
+                                ("okay to a draft", {"wa_draft": (time.time(), ROHAN, "hi")}, "Okay.", True),
+                                ("thank you to a draft", {"wa_draft": (time.time(), ROHAN, "hi")}, "Thank you.", False),
+                                ("okay as the message", {"wa_ask": (time.time(), {"name": ROHAN, "text": ""})}, "Okay.", True),
+                                ("thanks as the message", {"wa_ask": (time.time(), {"name": ROHAN, "text": ""})}, "Thank you.", True),
+                                ("okay while typing", {"typing": True}, "Okay.", False)):
+    m = overlay.Brain(None, lambda *a, **k: None)
+    m.tasks = tasks
+    for k, v in state.items():
+        setattr(m, k, v)
+    if m.answers(text) != want:
+        bad += 1
+        print(f"FAIL {name}: {not want}")
+
+for said, want in (("Rohan", ROHAN), ("rohan meta", ROHAN), ("notepad", None), ("design", "Design Team 2026"), ("rohan photos", None)):
+    if ((whatsapp.clear_chat(CHATS, said) or {}).get("name")) != want:
+        bad += 1
+        print(f"FAIL clear_chat {said}")
 
 if whatsapp.best_chat([{"name": "\U0001f600"}, {"name": "Sonam"}], "\U0001f600\U0001f600") is not None:
     bad += 1

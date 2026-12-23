@@ -213,6 +213,21 @@ def best_chat(chats: list, said: str):
     return best if best and score(best) >= 0.62 else None
 
 
+def clear_chat(chats: list, said: str):
+    """The chat this can only mean, or None: every word of it is in the name, give or take a letter. Stricter than
+    best_chat, for "open Sam Carter", which could be an app or a file as well."""
+    import difflib
+    want = re.findall(r"[^\W_]+", said.lower())
+    if not want or len("".join(want)) < 4:
+        return None
+    def fits(c):
+        have = re.findall(r"[^\W_]+", c["name"].lower())
+        return bool(have) and all(any(w == h or (len(w) > 3 and difflib.SequenceMatcher(None, w, h).ratio() >= 0.8)
+                                      for h in have) for w in want)
+    hits = [c for c in chats if fits(c)]
+    return hits[0] if len(hits) == 1 else None
+
+
 def open_named(said: str, now: datetime = None):
     """Open the chat called roughly `said` and read it: (chat, [(mine, text, time)]), (None, []) when there's no such
     chat in the list, or None when WhatsApp isn't running.
@@ -283,8 +298,14 @@ def open_named(said: str, now: datetime = None):
 
 
 def focus_box() -> bool:
-    """Put the cursor in the open chat's message box. WhatsApp must be in front to type into it."""
+    """Put the cursor in the open chat's message box. WhatsApp must be in front to type into it.
+
+    Asking for the focus isn't always enough: the box can say it has the cursor while keys still go to the window's
+    frame. So it's clicked too, with a posted click that doesn't move the mouse."""
     import uiautomation as auto
+    import win32api
+    import win32con
+    import win32gui
     h = window()
     if not h:
         return False
@@ -294,8 +315,32 @@ def focus_box() -> bool:
     for c, d in auto.WalkControl(main, maxDepth=25):
         if c.ControlTypeName == "EditControl" and (c.Name or "").startswith("Type a message"):
             c.SetFocus()
+            web, b = [], c.BoundingRectangle
+            win32gui.EnumChildWindows(h, lambda w, _: web.append(w) if win32gui.GetClassName(w) == "Chrome_WidgetWin_0"
+                                      else None, None)
+            if web and b.right > b.left and b.bottom > b.top:
+                spot = win32api.MAKELONG(*win32gui.ScreenToClient(web[0], ((b.left + b.right) // 2, (b.top + b.bottom) // 2)))
+                win32gui.PostMessage(web[0], win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, spot)
+                win32gui.PostMessage(web[0], win32con.WM_LBUTTONUP, 0, spot)
             return True
     return False
+
+
+def keys_go_to() -> str:
+    """The kind of window that gets the keys you press, for the log."""
+    import ctypes
+    from ctypes import wintypes as w
+    import win32gui
+
+    class Info(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("flags", w.DWORD), ("active", w.HWND), ("focus", w.HWND), ("capture", w.HWND),
+                    ("menu", w.HWND), ("move", w.HWND), ("caret", w.HWND), ("rect", w.RECT)]
+    try:
+        info = Info(size=ctypes.sizeof(Info))
+        ctypes.windll.user32.GetGUIThreadInfo(0, ctypes.byref(info))  # 0: the thread of the window in front
+        return win32gui.GetClassName(info.focus) if info.focus else "nothing"
+    except Exception as exc:
+        return f"unknown: {exc!r}"
 
 
 def in_front() -> bool:

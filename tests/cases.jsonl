@@ -110,3 +110,23 @@
 {"said": "remind me to reply to Rohan at 5 pm", "do": "remind"}
 {"said": "Uh, uh, delete all the, uh, things on Notepad.", "do": "clear_text", "name": "notepad"}
 {"said": "delete all the text", "do": "clear_text", "name": ""}
+{"said": "Check messages.", "do": "whatsapp"}
+{"said": "Which are the recent message?", "do": "whatsapp"}
+{"said": "Stop the video on YouTube.", "do": "media", "key": "play_pause"}
+{"said": "pause the song", "do": "media", "key": "play_pause"}
+{"said": "So, also, what I am doing now, yeah, can you see and tell me?", "do": "look"}
+{"said": "Yeah, like open WhatsApp and message Rohan that will connect in some time.", "do": "wa_send", "name": "rohan", "text": "We'll connect in some time"}
+{"said": "Go to the design group and send we are done", "do": "wa_send", "name": "design", "text": "we are done"}
+{"said": "Check the design team group, what's the remaining task?", "do": "whatsapp_chat", "name": "design team"}
+{"said": "Open the design group and tell me what's left", "do": "whatsapp_chat", "name": "design"}
+{"said": "Open Gmail and message him that I'm late", "do": "open"}
+{"said": "Open Notepad and type hello", "do": "open"}
+{"said": "In the document type hello", "do": "model"}
+{"said": "I like the message", "do": "model"}
+{"said": "Go on Chrome and open mail mailbox and check which are the mails pending.", "do": "open", "name": "gmail"}
+{"said": "open my mailbox", "do": "open", "name": "gmail"}
+{"said": "check my emails", "do": "open", "name": "gmail"}
+{"said": "remind me to check my mail at 5 pm", "do": "remind"}
+{"said": "So, do you know, meaning of, word lumen?", "do": "web_answer", "query": "meaning of lumen"}
+{"said": "Tell me meaning of resilience.", "do": "web_answer", "query": "meaning of resilience"}
+{"said": "what's the meaning of this", "do": "screen"}
